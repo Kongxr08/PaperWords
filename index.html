@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f4ef"><meta name="description" content="PaperWords · 为论文阅读而设计的英英词典。英文释义、原版例句与本机查询历史。"><meta name="page-type" content="software"><meta name="site-kind" content="software"><title>PaperWords · Your reading companion</title><link rel="icon" href="/favicon.ico" type="image/x-icon"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<a class="skip-link" href="#main">跳到查词区域</a>
+<div class="app-shell">
+<aside id="historyPanel" aria-label="查询历史">
+  <a href="/" class="brand" aria-label="PaperWords 首页"><img class="brand-symbol" src="/favicon.ico" width="44" height="44" alt=""><span class="brand-name">PaperWords<span>THE READING COMPANION</span></span></a>
+  <button class="nav-item" id="focusSearch"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 5c-3-2-7-2-10-1v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Zm0 0v15"/></svg>查阅词典<span aria-hidden="true">/</span></button>
+  <div class="sideheading"><button id="historyTab" class="textbutton" aria-pressed="true">阅读足迹 <span id="count">0</span></button>
+  <button id="savedTab" class="textbutton" aria-pressed="false">生词本 <span id="savedCount">0</span></button><button class="textbutton" id="clearBtn">清空</button></div>
+  <label class="history-filter"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="historyFilter" aria-label="筛选查询历史" placeholder="查找已读过的词" autocomplete="off"></label>
+  <div id="history"></div>
+  <div class="sidebar-bottom"><span class="local-dot" aria-hidden="true"></span><span>只属于你的阅读记录<small>历史保存在这台电脑</small></span></div>
+</aside>
+<div class="workspace">
+<header class="toolbar"><a href="/" class="compact-brand" aria-label="PaperWords 首页"><img src="/favicon.ico" width="32" height="32" alt="">PaperWords</a><div class="breadcrumb">Reading room <span>/</span><strong>英英词典</strong></div><div class="header-right"><a class="history-link" href="#historyPanel">阅读足迹</a><button class="quiet" id="settingsBtn"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="3" fill="currentColor" stroke="none"/></svg>词典设置</button></div></header>
+<main id="main" tabindex="-1">
+  <section class="intro" aria-labelledby="pageHeading"><div class="edition-line"><span class="eyebrow">ENGLISH DICTIONARY</span><span class="edition-note">A companion to your curiosity.</span></div><h1 id="pageHeading">Words, <em>in focus.</em></h1><p>英文释义与原版例句，让阅读在理解中继续。</p></section>
+  <section class="lookup-area" aria-label="查词"><label class="search-label" for="word">查一个单词 <span>WORD OR PHRASE</span></label><form id="searchForm" class="search"><svg class="search-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="word" aria-label="英文单词或短语" aria-describedby="status" placeholder="What are you reading?" maxlength="100" autocomplete="off" spellcheck="false" required><button id="clearWord" type="button" class="clear-word" aria-label="清除输入" hidden>×</button><button id="searchBtn" class="primary"><span>查词</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button></form><div class="search-meta"><span id="dictionaryName">Offline · 离线综合词典</span><span class="key-hints"><kbd>Enter</kbd> 查询 <span>·</span><kbd>/</kbd> 聚焦</span></div><div class="study-line"><label for="mode">学术模式</label><select id="mode"></select>
+<button id="saveWord" class="textbutton" hidden>☆ 收藏</button></div>
+<details id="paper"><summary>论文原句（可选）</summary>
+<textarea id="context" aria-label="论文原句" rows="3" maxlength="1500" placeholder="粘贴英文原句，再查词。学术模式将在本机优先显示相关释义。"></textarea></details>
+<div id="status" class="status" role="status" aria-live="polite"></div></section>
+  <div id="results" class="result" aria-busy="false"><section class="welcome" aria-labelledby="welcomeTitle"><div class="welcome-copy"><span class="eyebrow">A PLACE FOR NEW WORDS</span><h2 id="welcomeTitle">从一个单词开始。</h2><p id="welcomeText">输入论文中的生词，查看它的英文释义与用法。</p><button id="connectBtn" class="text-link">切换词典 <span aria-hidden="true">↗</span></button></div><div class="word-starters"><h3>论文中的常见词 <span>TRY A WORD</span></h3><div class="starter-list"><button class="starter" data-word="empirical"><span>empirical</span><small>adjective</small><span aria-hidden="true">↗</span></button><button class="starter" data-word="infer"><span>infer</span><small>verb</small><span aria-hidden="true">↗</span></button><button class="starter" data-word="hypothesis"><span>hypothesis</span><small>noun</small><span aria-hidden="true">↗</span></button></div></div></section></div>
+  <div class="reading-note"><span class="note-mark" aria-hidden="true">↗</span><div><strong>留在论文里，也能查词。</strong><p>在支持的阅读器中选词，点击 PW 图标或按浮窗下方的快捷键。专业术语可结合原句，按需使用 AI 解释。</p></div></div>
+  <footer class="footer"><span><a href="/credits" target="_blank" rel="noreferrer">离线词库来源与许可 ↗</a><small>Wiktionary · Simple English Wiktionary · Open English WordNet</small></span><span class="footer-wordmark">Read. Understand. Continue.</span></footer>
+</main></div></div>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><form id="settingsForm"><h2 id="settingsTitle">词典偏好</h2><p>默认在本机查询三个离线词库，无需密钥。选择韦氏词典后才会联网查词。</p><label for="dictionary">词典</label><select id="dictionary"><option value="offline">Offline · 离线综合词典</option><option value="learners">Learner’s Dictionary · 学习者词典</option><option value="collegiate">Collegiate Dictionary · 大学词典</option></select><div id="mwSettings"><label for="apiKey">API Key</label><input id="apiKey" type="password" autocomplete="off" placeholder="粘贴该词典对应的 API Key"><div id="keyState"></div><p>密钥以明文保存在本机的 settings.json，仅用于向韦氏发起查询。请勿分享这个文件。可前往 <a href="https://dictionaryapi.com/register/index" target="_blank" rel="noreferrer">韦氏开发者中心</a> 申请对应的 Key。</p><button type="button" id="removeKey" class="textbutton danger">移除当前词典的 Key</button></div><div id="settingsError" role="alert"></div><div class="actions"><button type="button" class="quiet" id="closeSettings">取消</button><button class="primary" id="saveSettings">保存设置</button></div></form></dialog>
+<dialog id="clearDialog" aria-labelledby="clearTitle"><h2 id="clearTitle">清空查询历史？</h2><p>删除本机所有查询记录。词典设置会保留。</p><div class="actions"><button class="quiet" id="cancelClear">取消</button><button class="primary" id="confirmClear">清空历史</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id);let state={configured:{},history:[],dictionary:'offline'},busy=false,activeWord='';
+const names={offline:'Offline · 离线综合词典',learners:'Merriam-Webster · Learner’s',collegiate:'Merriam-Webster · Collegiate'};
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
+async function api(path,body){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-PaperWords-Token':state.token},body:JSON.stringify(body)};let r;try{r=await fetch(path,options)}catch{throw Error('本地服务未连接，请重新运行启动文件。')}const data=await r.json();if(!r.ok)throw Object.assign(Error(data.error||'请求失败，请重试。'),data);return data}
+let saved=[], savedView=false;
+const current=()=>saved.find(r=>r.word.toLowerCase()===activeWord.toLowerCase()&&r.context===$('context').value.trim());
+function star(){
+ $('saveWord').hidden=!activeWord||activeWord!==$('word').value.trim()||busy;
+ $('saveWord').textContent=current()?'★ 已收藏':'☆ 收藏';
+}
+function renderHistory(){
+ const filter=$('historyFilter').value.trim().toLowerCase();
+ $('history').replaceChildren();
+ $('savedCount').textContent=saved.length;
+ $('historyTab').setAttribute('aria-pressed',String(!savedView));
+ $('savedTab').setAttribute('aria-pressed',String(savedView));
+ $('clearBtn').hidden=savedView;
+ $('historyFilter').placeholder=savedView?'搜索单词或原句':'查找已读过的词';
+ const records=(savedView?saved:state.history).filter(h=>[h.word,h.context||''].join(' ').toLowerCase().includes(filter));
+ for(const h of records){
+  const b=el('button','history-item'+(h.word===activeWord?' active':''));
+  const note=savedView?(h.context||'未保存原句'):new Date(h.time).toLocaleDateString('zh-CN',{month:'short',day:'numeric'})+' · '+h.count+' 次';
+  b.append(el('span','history-word',h.word),el('span','history-meta',note));
+  b.onclick=()=>{if(busy)return;$('context').value=h.context||'';$('paper').open=!!h.context;lookup(h.word);$('word').scrollIntoView({block:'center'})};
+  $('history').append(b);
+ }
+ if(!records.length)$('history').append(el('p','history-empty',filter?'没有找到匹配的词。':savedView?'点击 ☆ 收藏单词和原句。':'你的阅读词汇，会留在这里。'));
+ star();
+}
+async function refresh(){
+ state=await api('/api/state');
+ saved=await api('/api/favorites',{});
+ $('mode').replaceChildren(...Object.entries(state.modes).map(([key,label])=>new Option(label,key)));
+ $('mode').value=state.academic;
+ $('dictionaryName').textContent=names[state.dictionary];$('count').textContent=state.history.length;
+ $('clearBtn').disabled=!state.history.length;updateWelcome();renderHistory()
+}
+const errMsg=err=>$('status').textContent=err.message;
+$('savedTab').onclick=()=>{savedView=true;$('historyFilter').value='';refresh().catch(errMsg)};
+$('historyTab').onclick=()=>{savedView=false;$('historyFilter').value='';renderHistory()};
+$('context').oninput=star;
+$('word').addEventListener('input',star);
+$('mode').onchange=async()=>{
+ try{await api('/api/mode',{mode:$('mode').value});if($('word').value.trim())await lookup($('word').value);else await refresh()}
+ catch(err){errMsg(err)}
+};
+$('saveWord').onclick=async()=>{
+ $('saveWord').disabled=true;
+ try{
+  const row=current();
+  saved=await api('/api/favorites',row?{action:'remove',id:row.id}:{action:'add',word:activeWord,context:$('context').value});
+  $('status').textContent=row?'已取消这条收藏。':'已加入生词本。';renderHistory()
+ }catch(err){errMsg(err)}finally{$('saveWord').disabled=false}
+};
+window.addEventListener('focus',()=>{if(state.token&&!busy)refresh().catch(errMsg)});
+function keyState(){$('mwSettings').hidden=$('dictionary').value==='offline';$('keyState').textContent=state.configured[$('dictionary').value]?'已保存 Key；留空即可继续使用。':'尚未设置这个词典的 Key。';$('removeKey').disabled=!state.configured[$('dictionary').value]}
+function openSettings(dictionary){$('dictionary').value=dictionary||state.dictionary;$('apiKey').value='';$('settingsError').textContent='';keyState();$('settingsDialog').showModal()}
+function appendSenses(parent,senses){senses.forEach((s,index)=>{const box=el('section','sense');box.append(el('div','number',s.number||String(index+1).padStart(2,'0')));const content=el('div','sense-content');if(s.label)content.append(el('div','label',s.label));for(const block of s.blocks){content.append(el(block.kind==='example'?'blockquote':'p',block.kind,block.text));if(block.source)content.append(el('div','label',block.source));}box.append(content);parent.append(box)})}
+function render(data){$('results').replaceChildren();if(!data.entries.length){const box=el('div','notice');box.append(el('span','eyebrow','NO MATCH'),el('h2','','暂时没有找到这个词。'),el('p','',data.suggestions.length?'也许你想查的是下面这些词：':'请检查拼写。专业术语可在划词浮窗中结合原句使用 AI 解释。'));const chips=el('div','chips');for(const word of data.suggestions){const b=el('button','chip',word);b.onclick=()=>lookup(word);chips.append(b)}box.append(chips);$('results').append(box);return}data.entries.forEach((entry,index)=>{const card=el('article','entry');card.lang='en';const top=el('div','entry-top');const credit=el('a','eyebrow',entry.source||'Merriam-Webster');credit.href=entry.url||'https://www.merriam-webster.com/';credit.target='_blank';credit.rel='noreferrer';top.append(credit,el('span','entry-index',String(index+1).padStart(2,'0')+' / '+String(data.entries.length).padStart(2,'0')));card.append(top,el('h2','',entry.word));const metadata=el('div','entry-metadata');metadata.append(el('span','part',entry.part),el('span','pron',entry.pronunciation));card.append(metadata);appendSenses(card,entry.senses);if(!entry.senses.length)card.append(el('p','muted','No definition supplied for this entry.'));if(entry.phrases.length){const details=el('details');details.append(el('summary','','Related phrases · '+entry.phrases.length));for(const phrase of entry.phrases){details.append(el('h3','phrase-title',phrase.word));appendSenses(details,phrase.senses)}card.append(details)}$('results').append(card)})}
+async function lookup(word,dictionary=state.dictionary){if(busy)return;word=word.trim();if(!word)return;$('word').value=word;activeWord=word;syncInput();busy=true;$('mode').disabled=true;star();$('results').setAttribute('aria-busy','true');document.body.classList.add('has-query');$('searchBtn').disabled=true;$('searchBtn').classList.add('loading');$('status').classList.remove('is-error');$('status').textContent='正在查询 '+word+'…';try{const data=await api('/api/lookup',{word,dictionary,context:$('context').value});render(data);await refresh();$('dictionaryName').textContent=names[data.dictionary];$('status').textContent=data.notice||(data.entries.length?'已找到 '+data.entries.length+' 个词条'+(data.ranked?' · '+data.ranked:''):'')}catch(err){$('status').classList.add('is-error');$('status').textContent=err.message;$('results').replaceChildren(el('div','notice',err.message));}finally{busy=false;$('mode').disabled=false;star();$('searchBtn').disabled=false;$('searchBtn').classList.remove('loading');$('results').setAttribute('aria-busy','false')}}
+function syncInput(){$('clearWord').hidden=!$('word').value;}
+function updateWelcome(){
+ if(!$('welcomeTitle'))return;
+ const offline=state.dictionary==='offline';
+ $('welcomeTitle').textContent='从一个单词开始。';
+ $('welcomeText').textContent=offline?'三部离线词库已就绪。输入单词或短语，即可查阅英文释义和例句。':'已选择韦氏词典。无法联网或没有匹配时会查询离线词库。';
+}
+$('historyFilter').addEventListener('input',renderHistory);$('connectBtn').onclick=()=>openSettings();$('word').addEventListener('input',syncInput);$('clearWord').onclick=()=>{$('word').value='';syncInput();$('word').focus()};
+$('focusSearch').onclick=()=>{$('word').focus();$('word').scrollIntoView({block:'center',behavior:'smooth'})};
+$('searchForm').onsubmit=e=>{e.preventDefault();lookup($('word').value)};$('settingsBtn').onclick=()=>openSettings();$('closeSettings').onclick=()=>$('settingsDialog').close();$('dictionary').onchange=()=>{$('apiKey').value='';keyState()};
+$('settingsForm').onsubmit=async e=>{e.preventDefault();$('saveSettings').disabled=true;try{await api('/api/settings',{dictionary:$('dictionary').value,key:$('apiKey').value.trim()});await refresh();$('settingsDialog').close();$('apiKey').value='';$('status').textContent='设置已保存，可以开始查词。';$('word').focus()}catch(err){$('settingsError').textContent=err.message}finally{$('saveSettings').disabled=false}};
+$('removeKey').onclick=async()=>{try{await api('/api/settings',{dictionary:$('dictionary').value,removeKey:true});await refresh();$('apiKey').value='';keyState()}catch(err){$('settingsError').textContent=err.message}};
+$('clearBtn').onclick=()=>$('clearDialog').showModal();$('cancelClear').onclick=()=>$('clearDialog').close();$('confirmClear').onclick=async()=>{try{await api('/api/history/clear',{});await refresh();$('clearDialog').close();$('status').textContent='查询历史已清空。'}catch(err){$('clearDialog').close();$('status').textContent=err.message}};
+document.querySelectorAll('[data-word]').forEach(b=>b.onclick=()=>lookup(b.dataset.word));document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!document.querySelector('dialog[open]')){e.preventDefault();$('word').focus()}});refresh().catch(err=>{$('status').textContent=err.message});
+</script></body></html>

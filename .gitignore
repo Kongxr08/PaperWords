@@ -1,0 +1,13 @@
+data/
+__pycache__/
+*.py[cod]
+*.sqlite*
+settings.json
+*.log
+*.exe
+*.zip
+*.pwd
+.env*
+.venv/
+/tools/pw-build/
+/dist/
