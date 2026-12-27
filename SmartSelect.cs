@@ -2,8 +2,10 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Automation.Text;
@@ -11,7 +13,7 @@ using System.Windows.Forms;
 using Point = System.Drawing.Point;
 using Cursor = System.Windows.Forms.Cursor;
 
-// The WPS PDF canvas does not implement UIA TextPattern. Only the explicit
+// Many WPS PDF canvases do not implement UIA TextPattern. Only the explicit
 // click on our badge asks WPS to copy. Ignore stale data and unrelated owners.
 static class WpsPdf {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int size);
@@ -132,6 +134,130 @@ static class WpsPdf {
         }
         return "";
     }
+}
+
+// WPS fallback, invoked only on a PW click and only after the reader returns a
+// valid selection. Keep the selected text exact. OCR supplies editable context
+// only, never the lookup term. No bitmap or recognized passage is saved here.
+static class PdfLine {
+    internal struct Token {
+        internal readonly string Text;
+        internal readonly Rectangle Box;
+        internal Token(string text,Rectangle box){Text=text;Box=box;}
+    }
+    static bool Adjacent(Rectangle a,Rectangle b){
+        int height=Math.Max(a.Height,b.Height);
+        return a.Left<b.Left && b.Left-a.Right<=Math.Max(10,height*3/2) &&
+            Math.Min(a.Bottom,b.Bottom)>Math.Max(a.Top,b.Top);
+    }
+    // Split at column gaps, matching the *whole* term at its actual screen
+    // position. Repeated, equally plausible matches yield no inferred context.
+    internal static string MatchLine(IEnumerable<List<Token>> lines,Point p,string term){
+        term=Regex.Replace(term.Trim(),@"\s+"," ");
+        if(term.Length<2 || term.Length>100 || !Regex.IsMatch(term,"[A-Za-z]"))return "";
+        string found=null;
+        var pattern=new Regex(@"(?<![\w-])"+Regex.Escape(term)+@"(?![\w-])",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        foreach(var words in lines){
+            for(int first=0;first<words.Count;){
+                var text=new StringBuilder();
+                var offsets=new List<int>();
+                int begin=first;
+                do{
+                    if(text.Length>0)text.Append(' ');
+                    offsets.Add(text.Length);
+                    text.Append(words[first++].Text);
+                }while(first<words.Count && Adjacent(words[first-1].Box,words[first].Box));
+                string line=text.ToString();
+                if(line.Length>650 || line.IndexOf('\0')>=0)continue;
+                foreach(Match match in pattern.Matches(line)){
+                    Rectangle bounds=Rectangle.Empty;
+                    for(int k=0;k<offsets.Count;k++){
+                        var token=words[begin+k];
+                        if(offsets[k]>=match.Index+match.Length || offsets[k]+token.Text.Length<=match.Index)continue;
+                        bounds=bounds.IsEmpty ? token.Box : Rectangle.Union(bounds,token.Box);
+                    }
+                    if(bounds.IsEmpty || !Rectangle.Inflate(bounds,Math.Max(6,bounds.Height/2),
+                        Math.Max(4,bounds.Height/3)).Contains(p))continue;
+                    if(found!=null)return "";
+                    found=line.Substring(0,match.Index)+"\0"+line.Substring(match.Index+match.Length);
+                }
+            }
+        }
+        // Do not accept a lone word, menu fragment or a garbled OCR result.
+        if(found==null || Regex.Matches(found,@"[a-zA-Z]+").Count<2 ||
+           Regex.IsMatch(found,@"[\u3400-\u9fff\uFFFD]"))return "";
+        return "\x01"+found;
+    }
+#if PW_OCR
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window,IntPtr dc);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out Rectangle client);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window,ref Point p);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dest,int dx,int dy,int w,int h,IntPtr src,int x,int y,int mode);
+    // Use the reader's own DC, clipped to a small strip across the selection.
+    // Never request the whole screen, a window behind WPS, or the PDF file.
+    internal static string Read(IntPtr window,Point p,string title,string word){
+        Point origin=Point.Empty;
+        Rectangle client;
+        if(word.Length<2 || word.Length>100 || !GetClientRect(window,out client) ||
+            !ClientToScreen(window,ref origin))return "";
+        client.Offset(origin);
+        int h=Math.Min(96,2*WpsPdf.Gap(window));
+        var strip=Rectangle.Intersect(client,new Rectangle(p.X-1024,p.Y-h,2048,h*2));
+        strip.Intersect(Screen.FromPoint(p).Bounds);
+        if(!strip.Contains(p) || WpsPdf.Document(window,p)!=title)return "";
+        using(var image=new Bitmap(strip.Width,strip.Height)){
+            using(var graphics=Graphics.FromImage(image)){
+                IntPtr src=GetDC(window);
+                if(src==IntPtr.Zero)return "";
+                try{
+                    IntPtr dest=graphics.GetHdc();
+                    try{
+                        if(!BitBlt(dest,0,0,strip.Width,strip.Height,src,strip.Left-origin.X,
+                            strip.Top-origin.Y,0x00CC0020))return ""; // SRCCOPY
+                    }finally{graphics.ReleaseHdc(dest);}
+                }finally{ReleaseDC(window,src);}
+            }
+            if(WpsPdf.Document(window,p)!=title)return "";
+            return ReadBitmap(image,new Point(p.X-strip.Left,p.Y-strip.Top),word);
+        }
+    }
+    internal static string ReadBitmap(Bitmap image,Point p,string word){
+        var engine=Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"))
+            ??Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
+        if(engine==null)return "";
+        var bytes=new byte[image.Width*image.Height*4];
+        var pixels=image.LockBits(new Rectangle(Point.Empty,image.Size),
+            System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try{Marshal.Copy(pixels.Scan0,bytes,0,bytes.Length);}
+        finally{image.UnlockBits(pixels);}
+        using(var writer=new Windows.Storage.Streams.DataWriter()){
+            writer.WriteBytes(bytes);
+            using(var bitmap=Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(),
+                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,image.Width,image.Height,
+                    Windows.Graphics.Imaging.BitmapAlphaMode.Ignore)){
+                var task=engine.RecognizeAsync(bitmap);
+                int start=Environment.TickCount;
+                while(task.Status==Windows.Foundation.AsyncStatus.Started){
+                    if(Environment.TickCount-start>650){task.Cancel();return "";}
+                    Thread.Sleep(10);
+                }
+                if(task.Status!=Windows.Foundation.AsyncStatus.Completed)return "";
+                var lines=new List<List<Token>>();
+                foreach(var line in task.GetResults().Lines){
+                    var words=new List<Token>();
+                    foreach(var token in line.Words){
+                        var b=token.BoundingRect;
+                        words.Add(new Token(token.Text,new Rectangle((int)b.X,(int)b.Y,(int)b.Width,(int)b.Height)));
+                    }
+                    lines.Add(words);
+                }
+                return MatchLine(lines,p,word);
+            }
+        }
+    }
+#endif
 }
 
 sealed class SelectionBadge : Form {
@@ -335,6 +461,60 @@ sealed class SelectionBadge : Form {
         }
         return null;
     }
+    static string Context(TextPatternRange range){
+        // A paragraph may include the entire document. Keep the exact
+        // selection boundary even for repeated terms.
+        var before=range.Clone();
+        before.MoveEndpointByRange(TextPatternRangeEndpoint.End,range,TextPatternRangeEndpoint.Start);
+        before.MoveEndpointByUnit(TextPatternRangeEndpoint.Start,TextUnit.Character,-650);
+        var after=range.Clone();
+        after.MoveEndpointByRange(TextPatternRangeEndpoint.Start,range,TextPatternRangeEndpoint.End);
+        after.MoveEndpointByUnit(TextPatternRangeEndpoint.End,TextUnit.Character,650);
+        return before.GetText(700)+"\0"+after.GetText(700);
+    }
+    void ReadWps(){
+        string word="",title=pdf;
+        var target=window;
+        var point=end;
+        try{word=WpsPdf.Copy(target,point,title);}catch{}
+        if(title!=WpsPdf.Document(target,point)){reading=false;return;}
+        if(word.Length<2 || word.Length>100 || working){
+            reading=false;
+            Publish(point,word,"");
+            return;
+        }
+        // A stuck accessibility provider must not block future WPS lookups.
+        // Until it returns, subsequent clicks still receive the clipboard term.
+        int ticket=serial;
+        var cancel=new CancellationTokenSource();
+        var timeout=new System.Windows.Forms.Timer{Interval=950};
+        Action<string> finish=delegate(string context){
+            timeout.Stop();timeout.Dispose();
+            cancel.Cancel();
+            reading=false;
+            if(serial==ticket && title==WpsPdf.Document(target,point))Publish(point,word,context);
+        };
+        timeout.Tick+=delegate {finish("");};
+        timeout.Start();
+        working=true;
+        ThreadPool.QueueUserWorkItem(delegate {
+            string context="";
+            try{
+                var range=Selection(target,point);
+                if(range!=null && range.GetText(101)==word)context=Context(range);
+            }catch{}
+#if PW_OCR
+            if(context.Trim('\0',' ','\n','\r').Length==0 && !cancel.IsCancellationRequested){
+                try{context=PdfLine.Read(target,point,title,word);}catch{context="";}
+            }
+#endif
+            try{BeginInvoke(new Action(delegate {
+                working=false;
+                if(!cancel.IsCancellationRequested)finish(context);
+                cancel.Dispose();
+            }));}catch{}
+        });
+    }
     protected override void OnMouseUp(MouseEventArgs e) {
         base.OnMouseUp(e);
         if(e.Button!=MouseButtons.Left || !ClientRectangle.Contains(e.Location) || (working && pdf.Length==0))return;
@@ -343,14 +523,8 @@ sealed class SelectionBadge : Form {
         reading=true;
         if(GetForegroundWindow()==Handle)SetForegroundWindow(window);
         Hide();
-        if(pdf.Length!=0){
-            BeginInvoke(new Action(delegate {
-                string word="";
-                try{word=WpsPdf.Copy(window,end,pdf);}catch{}
-                reading=false;
-                if(window==GetForegroundWindow())Publish(end,word,"");
-            }));
-        }else Check(true);
+        if(pdf.Length!=0)BeginInvoke(new Action(ReadWps));
+        else Check(true);
     }
     void Check(bool read){
         int token=serial;
@@ -366,17 +540,7 @@ sealed class SelectionBadge : Form {
                 ok=range!=null;
                 if(ok && read && target==GetForegroundWindow()){
                     text=range.GetText(1501);
-                    if(text.Length<=100){
-                        // Paragraph can mean the whole document. Keep the exact
-                        // selection boundary even for repeated terms.
-                        var before=range.Clone();
-                        before.MoveEndpointByRange(TextPatternRangeEndpoint.End,range,TextPatternRangeEndpoint.Start);
-                        before.MoveEndpointByUnit(TextPatternRangeEndpoint.Start,TextUnit.Character,-650);
-                        var after=range.Clone();
-                        after.MoveEndpointByRange(TextPatternRangeEndpoint.Start,range,TextPatternRangeEndpoint.End);
-                        after.MoveEndpointByUnit(TextPatternRangeEndpoint.End,TextUnit.Character,650);
-                        context=before.GetText(700)+"\0"+after.GetText(700);
-                    }
+                    if(text.Length<=100)context=Context(range);
                 }
             } catch {}
             try { BeginInvoke(new Action(delegate {

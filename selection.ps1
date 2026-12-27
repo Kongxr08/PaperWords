@@ -38,10 +38,17 @@ try {
     if ($focused -and $focused.Current.IsPassword) { throw 'Protected field' }
     $found = $null
     if ($focused -and $focused.Current.ProcessId -eq $root.Current.ProcessId) {
+        # A single WPS process can host multiple top-level document windows.
+        $ancestor = $focused
+        for ($i=0; $i -lt 64 -and $ancestor -and -not $ancestor.Equals($root); $i++) {
+            $ancestor = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
+        }
+        if (-not $ancestor -or -not $ancestor.Equals($root)) { throw 'Focus changed' }
         $node = $focused
         for ($i=0; $i -lt 8 -and $node; $i++) {
             $found = Read-Selection $node
             if ($found) { break }
+            if ($node.Equals($root)) { break }
             $node = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node)
             if ($node -and $node.Current.ProcessId -ne $root.Current.ProcessId) { break }
         }
@@ -52,7 +59,11 @@ try {
         for ($i=0; $i -lt [Math]::Min($nodes.Count, 60); $i++) {
             if ($nodes[$i].Current.IsOffscreen) { continue }
             $found = Read-Selection $nodes[$i]
-            if ($found) { break }
+            if ($found) {
+                # This control is visible but may hold an old, unfocused selection.
+                $found['review'] = $true
+                break
+            }
         }
     }
     if (-not $found) { $found = @{text=''; context=''} }

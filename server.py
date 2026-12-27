@@ -1,5 +1,8 @@
 """Local, dependency-free Merriam-Webster reader. Python 3.10+."""
 import argparse
+import base64
+import copy
+import ctypes
 import offline
 import academic
 import json
@@ -24,12 +27,8 @@ APP_ICON = ROOT / 'PaperWords.ico'
 def data_directory():
     if not getattr(sys, 'frozen', False):
         return ROOT / 'data'
-    # A single-file build unpacks its resources into a temporary directory.
-    # A local upgrade beside the original launcher should retain the existing profile.
-    folder = Path(sys.executable).resolve().parent
-    if (folder / 'Start.cmd').is_file() and (folder / 'desktop.py').is_file() and (folder / 'data' / 'history.sqlite3').is_file():
-        return folder / 'data'
-    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'PaperWords'
+    # A preview must not upgrade, copy, or mutate the stable profile.
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'PaperWords-Agent-Preview'
 
 
 DATA = data_directory()
@@ -92,19 +91,61 @@ def normalize(payload):
     return {'entries': entries, 'suggestions': [x for x in payload if isinstance(x, str)]}
 
 
+class _Blob(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('data', ctypes.c_void_p)]
+
+
+def _windows_key(value, *, decrypt):
+    """DPAPI user protection. Never fall back to plaintext on Windows."""
+    if not value:
+        return ''
+    marker = 'dpapi:'
+    if decrypt and not value.startswith(marker):
+        return value  # Migration of older local source profiles on the next save.
+    try:
+        data = base64.b64decode(value[len(marker):], validate=True) if decrypt else value.encode()
+        buf = ctypes.create_string_buffer(data)
+        source, target = _Blob(len(data), ctypes.addressof(buf)), _Blob()
+        dll = ctypes.windll.crypt32
+        transform = dll.CryptUnprotectData if decrypt else dll.CryptProtectData
+        if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(target)):
+            raise OSError('Windows 密钥保护不可用。')
+        try:
+            raw = ctypes.string_at(target.data, target.size)
+            return raw.decode() if decrypt else marker+base64.b64encode(raw).decode()
+        finally:
+            ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(target.data))
+    except (OSError, ValueError):
+        if decrypt:
+            return ''
+        raise
+
+
+def _local_keys(config, decrypt):
+    if sys.platform=='win32':
+        keys = config.get('keys', {})
+        for name, value in keys.items():
+            keys[name] = _windows_key(value, decrypt=decrypt)
+        ai = config.get('deepseek', {})
+        if 'key' in ai:
+            ai['key'] = _windows_key(ai['key'], decrypt=decrypt)
+    return config
+
+
 def settings():
     path = DATA / 'settings.json'
     config = json.loads(path.read_text('utf-8')) if path.exists() else {'keys': {}}
     # Existing profiles retain their keys, but online queries require an explicit selection.
     if not config.get('sourceSelected') or config.get('dictionary') not in DICTIONARIES:
         config['dictionary'] = 'offline'
-    return config
+    return _local_keys(config, True)
 
 
 def save_settings(value):
     with LOCK:
         temp = DATA / 'settings.tmp'
-        temp.write_text(json.dumps({**value, 'sourceSelected': True}), encoding='utf-8')
+        stored = _local_keys(copy.deepcopy(value), False)
+        temp.write_text(json.dumps({**stored, 'sourceSelected': True}), encoding='utf-8')
         os.replace(temp, DATA / 'settings.json')
 
 
@@ -178,7 +219,7 @@ def fetch_word(word, dictionary, key):
         raise ValueError('无法连接韦氏词典，请检查网络后重试。') from None
 
 
-def lookup_word(word, dictionary=None, context=''):
+def lookup_word(word, dictionary=None, context='', *, record=True):
     if not isinstance(context, str) or len(context)>1500:
         raise ValueError('原句最多 1500 字符。')
     word = ' '.join(str(word).split())
@@ -212,7 +253,7 @@ def lookup_word(word, dictionary=None, context=''):
                     result = local
     mode = config.get('academic', 'auto')
     ranked = academic.prioritize(result['entries'], word, context, mode)
-    if result['entries']:
+    if record and result['entries']:
         with database() as db:
             db.execute('INSERT INTO history VALUES (?,?,?,1) ON CONFLICT(word,dictionary) DO UPDATE SET searched_at=excluded.searched_at,count=count+1', (word.lower(), dictionary, datetime.now(timezone.utc).isoformat()))
     return {**result, 'word': word, 'dictionary': dictionary, 'notice': notice, 'ranked': ranked}

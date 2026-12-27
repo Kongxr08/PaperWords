@@ -15,7 +15,14 @@ if not (APP/'lexicon.pwd').is_file():
 BUILD = WORK / 'pw-build'
 ASSETS = ['SmartSelect.exe', 'lexicon.pwd', 'Sources.txt', 'index.html', 'style.css', 'PaperWords.ico', 'PaperWords-48.png', 'selection.ps1']
 net = Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319'
+metadata = Path(os.environ['SystemRoot']) / 'System32/WinMetadata'
+refs = [metadata / ('Windows.' + name + '.winmd')
+        for name in ('Media', 'Foundation', 'Graphics', 'Globalization', 'Storage')]
+ocr = ['/define:PW_OCR', '/reference:System.Runtime.dll', '/reference:System.Runtime.WindowsRuntime.dll',
+       *['/reference:'+str(path) for path in refs]] if all(p.is_file() for p in refs) else []
+print('Building selection helper with local OCR:', bool(ocr), flush=True)
 subprocess.run([str(net/'csc.exe'), '/nologo','/target:winexe','/codepage:65001','/out:'+str(APP/'SmartSelect.exe'),
+                *ocr,
                 *['/reference:'+str(net/'WPF'/name) for name in ('WindowsBase.dll','UIAutomationClient.dll','UIAutomationTypes.dll')],
                 '/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll',str(APP/'SmartSelect.cs')],check=True)
 ART = ['logo', 'clip', 'arrow', 'collapse', 'out', 'sliders', 'spark']
@@ -27,7 +34,7 @@ licenses.mkdir(exist_ok=True)
 shutil.copyfile(runtime / 'LICENSE.txt', licenses / 'Python.txt')
 shutil.copyfile(runtime / 'tcl/tk8.6/license.terms', licenses / 'Tcl-Tk.txt')
 cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--onefile',
-       '--noupx', '--name', 'PaperWords', '--icon', str(APP / 'PaperWords.ico'),
+       '--noupx', '--name', 'PaperWords-Agent-Preview', '--icon', str(APP / 'PaperWords.ico'),
        '--distpath', str(BUILD / 'dist'), '--workpath', str(BUILD / 'obj'),
        '--specpath', str(BUILD), '--add-data', f'{licenses}:licenses']
 for asset in ASSETS:
@@ -35,9 +42,10 @@ for asset in ASSETS:
 for name in ART:
     cmd.extend(['--add-data', f'{APP / "art" / (name + ".png")}:art'])
 subprocess.run([*cmd, str(APP / 'desktop.py')], cwd=WORK, check=True)
-exe = BUILD / 'dist/PaperWords.exe'
+exe = BUILD / 'dist/PaperWords-Agent-Preview.exe'
 from PyInstaller.archive.readers import CArchiveReader
 archive = CArchiveReader(str(exe))
+assert {'server','offline','academic','terms','reader_agent','reading'}.issubset(archive.open_embedded_archive('PYZ.pyz').toc)
 names = {name.replace('\\', '/') for name in archive.toc}
 for name in ART:
     assert f'art/{name}.png' in names
@@ -49,15 +57,16 @@ assert not any(name.lower().startswith('data/') or name.lower().endswith(
 assert archive.extract('lexicon.pwd') == (APP / 'lexicon.pwd').read_bytes()
 assert (APP/'lexicon.pwd').stat().st_size > 30_000_000
 print('Verified packaged assets, libraries, and data exclusions.', flush=True)
-package = OUT / 'PaperWords-Windows-x64.zip'
+package = OUT / 'PaperWords-Agent-Preview-Windows-x64.zip'
 with zipfile.ZipFile(package.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED) as bundle:
-    bundle.write(exe, 'PaperWords.exe')
+    bundle.write(exe, exe.name)
     bundle.write(WORK / 'PaperWords-quickstart.txt', '使用说明.txt')
     bundle.write(APP / 'Sources.txt', 'licenses/Sources.txt')
     for file in licenses.iterdir():
         bundle.write(file, 'licenses/' + file.name)
 with zipfile.ZipFile(package.with_suffix('.tmp')) as bundle:
     assert bundle.testzip() is None
-    assert bundle.read('PaperWords.exe') == exe.read_bytes()
+    assert bundle.read(exe.name) == exe.read_bytes()
 package.with_suffix('.tmp').replace(package)
+shutil.copy2(exe, OUT / exe.name)
 print(package, exe.stat().st_size, flush=True)
