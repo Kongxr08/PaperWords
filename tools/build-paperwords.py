@@ -5,6 +5,7 @@ import subprocess
 import sys
 import shutil
 import zipfile
+import importlib.metadata
 
 WORK = Path(__file__).resolve().parent
 OUT = WORK.parent / 'dist'
@@ -33,8 +34,15 @@ licenses = BUILD / 'licenses'
 licenses.mkdir(exist_ok=True)
 shutil.copyfile(runtime / 'LICENSE.txt', licenses / 'Python.txt')
 shutil.copyfile(runtime / 'tcl/tk8.6/license.terms', licenses / 'Tcl-Tk.txt')
+pdf = importlib.metadata.distribution('pypdfium2')
+docs = [p for p in pdf.files if '.dist-info/licenses/' in str(p)]
+assert docs, 'Missing bundled PDFium notices'
+for doc in docs:
+    destination = licenses/'PDFium'/str(doc).split('.dist-info/licenses/',1)[1]
+    destination.parent.mkdir(exist_ok=True,parents=True)
+    shutil.copyfile(doc.locate(), destination)
 cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--onefile',
-       '--noupx', '--name', 'PaperWords-Agent-Preview', '--icon', str(APP / 'PaperWords.ico'),
+       '--noupx', '--name', 'PaperWords-Agent-0.2', '--icon', str(APP / 'PaperWords.ico'),
        '--distpath', str(BUILD / 'dist'), '--workpath', str(BUILD / 'obj'),
        '--specpath', str(BUILD), '--add-data', f'{licenses}:licenses']
 for asset in ASSETS:
@@ -42,28 +50,33 @@ for asset in ASSETS:
 for name in ART:
     cmd.extend(['--add-data', f'{APP / "art" / (name + ".png")}:art'])
 subprocess.run([*cmd, str(APP / 'desktop.py')], cwd=WORK, check=True)
-exe = BUILD / 'dist/PaperWords-Agent-Preview.exe'
+exe = BUILD / 'dist/PaperWords-Agent-0.2.exe'
 from PyInstaller.archive.readers import CArchiveReader
 archive = CArchiveReader(str(exe))
-assert {'server','offline','academic','terms','reader_agent','reading'}.issubset(archive.open_embedded_archive('PYZ.pyz').toc)
+assert {'server','offline','academic','terms','reader_agent','reading','library','reading_panel',
+        'reading_tools','appearance','pypdfium2','pypdfium2_raw','pypdfium2_cfg'}.issubset(
+            archive.open_embedded_archive('PYZ.pyz').toc)
 names = {name.replace('\\', '/') for name in archive.toc}
 for name in ART:
     assert f'art/{name}.png' in names
 for filename in ASSETS + ['python312.dll', '_tkinter.pyd', '_sqlite3.pyd', '_ssl.pyd',
-                          '_tcl_data/init.tcl', '_tk_data/tk.tcl', 'licenses/Python.txt']:
+                          '_tcl_data/init.tcl', '_tk_data/tk.tcl', 'licenses/Python.txt',
+                          'pypdfium2_raw/pdfium.dll', 'pypdfium2_raw/version.json']:
     assert filename in names, filename
+assert len([name for name in names if name.startswith('licenses/PDFium/')]) == len(docs)
 assert not any(name.lower().startswith('data/') or name.lower().endswith(
     ('settings.json', '.sqlite3', 'desktop-error.txt', 'desktop-status.txt', '.lnk')) for name in names)
 assert archive.extract('lexicon.pwd') == (APP / 'lexicon.pwd').read_bytes()
 assert (APP/'lexicon.pwd').stat().st_size > 30_000_000
 print('Verified packaged assets, libraries, and data exclusions.', flush=True)
-package = OUT / 'PaperWords-Agent-Preview-Windows-x64.zip'
+package = OUT / 'PaperWords-Agent-0.2-Windows-x64.zip'
 with zipfile.ZipFile(package.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED) as bundle:
     bundle.write(exe, exe.name)
     bundle.write(WORK / 'PaperWords-quickstart.txt', '使用说明.txt')
     bundle.write(APP / 'Sources.txt', 'licenses/Sources.txt')
-    for file in licenses.iterdir():
-        bundle.write(file, 'licenses/' + file.name)
+    for file in licenses.rglob('*'):
+        if file.is_file():
+            bundle.write(file, 'licenses/' + file.relative_to(licenses).as_posix())
 with zipfile.ZipFile(package.with_suffix('.tmp')) as bundle:
     assert bundle.testzip() is None
     assert bundle.read(exe.name) == exe.read_bytes()
