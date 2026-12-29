@@ -1,9 +1,8 @@
 """Small, local reading tools. Nothing leaves the desktop on opening or searching."""
-from pathlib import Path
 import re
 import sqlite3
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
 import appearance
 import library
@@ -11,7 +10,7 @@ import reading_tools
 
 PAPER, INK, WINE, OLIVE, RULE, SHEET = '#f6f4ef','#282823','#693c46','#626b57','#dedbd2','#fffefa'
 HEADINGS = {'compare':('Side by side','术语对比'), 'sentence':('Close reading','长难句分析'),
-            'paper':('In this paper','论文检索'), 'library':('From your notes','生词与笔记检索'),
+            'paper':('In this paper','论文导读与问答'), 'library':('From your notes','生词与笔记检索'),
             'note':('Reading notes','撰写阅读笔记')}
 
 
@@ -19,6 +18,9 @@ def open_tool(app, kind):
     if app.root.grab_current() or app.ai_busy or app.pending:
         app.status.set('请等待当前操作完成，或先停止生成。')
         return
+    if kind=='paper':
+        from paper_view import PaperView
+        return PaperView(app,kind)
     return Panel(app, kind)
 
 
@@ -34,7 +36,7 @@ class Panel:
         win.transient(app.root)
         win.attributes('-topmost', True)
         win.grab_set()
-        win.geometry('536x570')
+        win.geometry('576x636' if kind=='paper' else '536x570')
         win.minsize(460, 480)
         win.bind('<Escape>', lambda e:self.close())
         win.protocol('WM_DELETE_WINDOW', self.close)
@@ -53,6 +55,7 @@ class Panel:
         self.main = app.button(footer, '确认保存' if kind=='note' else '请 AI 解读',
                                self.save if kind=='note' else self.send, True)
         self.main.pack(side='right')
+        self.footer = footer
         if kind!='note':
             self.main.configure(state='disabled')
         if kind=='note':
@@ -143,13 +146,6 @@ class Panel:
         self.run()
 
     def search(self):
-        if self.kind=='paper':
-            row = self.row()
-            self.app.action(row,'选择 PDF / TXT',self.choose).pack(side='left')
-            self.app.action(row,'移除',self.unload,color=OLIVE).pack(side='right')
-            self.document = tk.StringVar(value=self.app.paper_name or '未选择论文')
-            tk.Label(row,textvariable=self.document,anchor='w',bg=PAPER,fg=OLIVE,
-                     font=('Microsoft YaHei UI',-13)).pack(side='left',padx=10,fill='x',expand=True)
         if self.kind=='compare':
             self.app.label(self.outer,'输入两个英文术语', fg=OLIVE).pack(anchor='w',pady=(0,6))
         row = self.row()
@@ -167,52 +163,14 @@ class Panel:
             self.remove = self.app.action(row,'删除选中笔记',self.remove_note, size=13)
         self.out = self.body()
         self.invalidate()
-        if self.kind=='paper':
-            self.info.set('论文只保留在本次会话中。扫描版请先识别文字。')
-            if not self.app.paper_text:
-                self.show([('Find a passage','head'),('选择文字版 PDF 或 TXT，在上方输入英文单词或短语。','origin'),
-                           ('检索结果会标出原文位置，最多列出三条匹配片段。','origin')])
         if self.kind=='compare' and not self.word:
             self.show([('For example','origin'),('accuracy   vs.   precision','head'),
                        ('比较释义、例句和来源。输入两个术语，按 Enter 即可。','origin')])
         if self.kind=='library' and not self.word:
             self.browse()
-        elif self.word and (self.kind=='library' or self.kind=='paper' and self.app.paper_text):
+        elif self.word and self.kind=='library':
             self.run()
         box.focus_set()
-
-    def choose(self):
-        if self.loading:
-            return
-        path = filedialog.askopenfilename(parent=self.win,title='选择一篇可复制文字的论文',
-                                          filetypes=[('PDF / TXT','*.pdf *.txt')])
-        if not path:
-            return
-        self.invalidate()
-        self.loading = True
-        self.info.set('正在本机提取文字…')
-        def done(text):
-            if not self.win.winfo_exists():
-                return
-            self.loading = False
-            if isinstance(text,Exception):
-                self.info.set(str(text) if isinstance(text,ValueError) else '读取失败，请尝试文字版 PDF。')
-                return
-            self.app.paper_text = text
-            self.app.paper_name = Path(path).name
-            self.document.set(self.app.paper_name)
-            self.info.set('已读取 %d 页。输入术语后点击检索。' % (text.count('\f')+1))
-            if self.query.get().strip():
-                self.run()
-        self.app.worker(lambda:library.load_document(path),done)
-
-    def unload(self):
-        if self.loading:
-            return
-        self.app.paper_text = self.app.paper_name = ''
-        self.document.set('未选择论文')
-        self.invalidate()
-        self.info.set('已从本次阅读中移除论文。')
 
     def run(self):
         if self.loading:
@@ -243,14 +201,10 @@ class Panel:
             question = f'Use compare_terms with "{other}". Contrast meanings and give one original example of each term.'
             message = '本地词典首条义项。点击 AI 解读将发送两个术语，并按需提供词典片段。'
         else:
-            is_paper = self.kind=='paper'
-            if is_paper and not self.app.paper_text:
-                self.info.set('请先选择 PDF 或 TXT 文件。')
-                return
             key, context = self.query.get().strip(), ''
-            name = 'search_paper' if is_paper else 'search_notes'
-            data = {'paper':self.app.paper_text} if is_paper else {'notes':library.entries()}
-            if not is_paper and not data['notes']:
+            name = 'search_notes'
+            data = {'notes':library.entries()}
+            if not data['notes']:
                 self.info.set('还没有生词或笔记。可收藏单词或在阅读工具里撰写笔记。')
                 return
             result = reading_tools.execute(name,{'query':key},key,'',self.field,data)

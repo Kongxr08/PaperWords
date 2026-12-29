@@ -21,10 +21,14 @@ import server
 import reader_agent
 import appearance
 import reading_panel
+import context_card
+import paper_view
+import memory_panel
+import learning
 import reading
 from reading import selected_sentence
 
-TITLE = 'PaperWords · Agent 0.2'
+TITLE = 'PaperWords · Agent 0.3'
 
 PAPER, INK, WINE, OLIVE, RULE = '#f6f4ef', '#282823', '#693c46', '#626b57', '#dedbd2'
 SHEET, MUTED = '#fffefa', '#817c70'
@@ -107,7 +111,13 @@ class Companion:
         self.route = server.settings().get('reading', 'offline')
         if self.route not in reading.MODES or not server.settings().get('deepseek', {}).get('key'):
             self.route = 'offline'
-        self.compact = False
+        self.compact = self.details = False
+        self.paper_version = 0
+        self.paper_index = None
+        self.remember_paper = False
+        self.memory_enabled = server.settings().get('desktop',{}).get('memory',True)
+        self.memory_row = None
+        self.source_links = []
         self.review = False
         self.ocr = False
         self.original_word = ''
@@ -119,14 +129,14 @@ class Companion:
         self.stable = False
         self.root.configure(bg=PAPER)
         self.root.geometry('550x740')
-        self.root.minsize(470, 640)
+        self.root.minsize(510, 640)
         self.root.attributes('-topmost', True)
         self.root.protocol('WM_DELETE_WINDOW', self.hide)
         self.root.bind('<Escape>', lambda e: self.hide())
         self.root.option_add('*Font', ('Microsoft YaHei UI', 10))
         self.root.option_add('*Background', PAPER)
         self.root.option_add('*Foreground', INK)
-        self.paper_text = self.paper_name = self.last_answer = ''
+        self.paper_text = self.paper_name = self.last_answer = self.term_answer = ''
         self.dark = self.glass_enabled = False
         self.build()
         prefs = server.settings().get('desktop', {})
@@ -208,6 +218,8 @@ class Companion:
         self.label(head, 'PaperWords', font=('Baskerville Old Face', -32), padx=0, pady=0).pack(side='left')
         self.action(head, '收起', self.hide, 'collapse', '#615d53', 13, trailing=True).pack(side='right')
         self.action(head,'生词本',self.notebook,color=WINE,size=14).pack(side='right',padx=(0,12))
+        self.memory_btn = self.action(head, '记忆', self.memory, color=OLIVE, size=13)
+        self.memory_btn.pack(side='right',padx=(0,10))
         self.route_button = self.action(head, reading.MODES[self.route]+' ▾', self.route_menu, color=OLIVE)
         self.route_button.pack(side='right', padx=(0,12))
         tk.Frame(shell, height=2, bg=WINE).pack(fill='x', pady=(15, 2))
@@ -258,6 +270,8 @@ class Companion:
         self.ai_button.pack(side='right')
         self.reader_btn = self.action(third, '阅读工具 ▾', self.reading_menu, color=OLIVE, size=13)
         self.reader_btn.place(x=121, rely=.5, anchor='w')
+        self.paper_button = self.action(third, '读论文', lambda:reading_panel.open_tool(self,'paper'), color=WINE,size=13)
+        self.paper_button.place(x=201, rely=.5, anchor='w')
         self.clear_btn = self.action(third, '清空', self.clear_chat, color=OLIVE, size=13)
         self.context = tk.Text(original, height=2, width=1, wrap='word', font=('Georgia', -17),
             bg=PAPER, fg=INK, relief='flat', bd=0, padx=0, pady=0, spacing2=5, spacing3=4,
@@ -328,11 +342,16 @@ class Companion:
             'ai': {'font': ('Georgia', -22, 'italic'), 'foreground': WINE, 'spacing1': 8, 'spacing3': 10},
         }.items():
             self.output.tag_configure(name, **options)
+        self.output.tag_configure('citation',foreground=WINE,font=('Microsoft YaHei UI',-13),underline=True,spacing3=6)
+        self.output.tag_bind('citation','<Enter>',lambda e:self.output.configure(cursor='hand2'))
+        self.output.tag_bind('citation','<Leave>',lambda e:self.output.configure(cursor='xterm'))
+        self.output.tag_bind('citation','<Button-1>',self.open_citation)
         self.build_card()
+        self.detail=context_card.ContextCard(self)
         self.refresh_route()
         self.write([('Words, in focus.\n', 'longhead'),
                     ('输入单词按 Enter，或在论文里选词后点击 PW 图标。\n', 'meta'),
-                    ('在「阅读工具」中对比术语、拆解长句或检索论文。', 'meta')])
+                    ('点「读论文」导入全文，在「记忆」中复习查过的词。', 'meta')])
         self.refresh_context()
 
     def build_card(self):
@@ -347,7 +366,7 @@ class Companion:
         tk.Frame(self.card,height=1,bg=WINE).pack(fill='x')
         controls=tk.Frame(self.card,bg=PAPER)
         controls.pack(side='bottom',fill='x',pady=(3,0))
-        self.action(controls,'展开',self.expand,'arrow',WINE,14,True,True).pack(side='right')
+        self.action(controls,'看语境',self.show_context,'arrow',WINE,14,True,True).pack(side='right')
         self.card_ai=self.action(controls,'提问',self.open_ask,'spark',WINE,13)
         self.card_ai.pack(side='right',padx=(0,12))
         self.card_back=self.action(controls,'仅查原词',self.revert_term,color=OLIVE,size=13)
@@ -362,8 +381,8 @@ class Companion:
         self.short.tag_configure('phrase',font=('Baskerville Old Face',-29),foreground=WINE,spacing3=3)
         self.short.tag_configure('detail',font=('Georgia',-15,'italic'),foreground=OLIVE,spacing3=8)
         self.short.configure(state='disabled')
-        self.short.bind('<Return>',lambda e:self.expand())
-        self.short.bind('<Double-Button-1>', lambda e:self.expand())
+        self.short.bind('<Return>',lambda e:self.show_context())
+        self.short.bind('<Double-Button-1>', lambda e:self.show_context())
 
     def card_text(self, word, detail, gloss, source='PaperWords'):
         self.card_source.configure(text=source)
@@ -381,10 +400,48 @@ class Companion:
         else:
             self.card_back.pack_forget()
         self.card_note.configure(text='核对 OCR' if self.ocr else '核对原句' if self.review else
-                                  ('' if self.original_word else reading.MODES[self.route]+'模式'))
+                                  ('' if self.original_word else f"已查 {self.memory_row['count']} 次" if self.memory_row and self.memory_row['count']>1 else reading.MODES[self.route]+'模式'))
+
+    def anchor(self):
+        return self.root.winfo_rootx()-18,self.root.winfo_rooty()-76
+
+    def show_context(self):
+        self.show(self.anchor(),compact=True,details=True)
 
     def expand(self):
-        self.show((self.root.winfo_rootx()-18,self.root.winfo_rooty()-76))
+        self.show(self.anchor())
+
+    def open_citation(self,event):
+        where=self.output.index(f'@{event.x},{event.y}')
+        ranges=self.output.tag_ranges('citation')
+        for i,(start,end) in enumerate(zip(ranges[::2],ranges[1::2])):
+            if i<len(self.source_links) and self.output.compare(start,'<=',where) and self.output.compare(where,'<',end):
+                version,hit=self.source_links[i]
+                paper_view.source_page(self,hit,version)
+                return 'break'
+
+    def memory(self,word=''):
+        if not self.root.grab_current():
+            return memory_panel.MemoryPanel(self,word)
+
+    def refresh_memory(self):
+        word=self.word.get().strip()
+        self.memory_row=learning.summary(word) if word and self.memory_enabled else None
+        if self.details:
+            self.detail.render(preserve=True)
+        elif self.latest:
+            self.restore_card()
+
+    def remember(self,word,field):
+        if not self.memory_enabled:
+            return None
+        paper=''
+        if self.paper_text and self.remember_paper:
+            # A document match is required even when the user has opted in.
+            if re.search(r'(?<!\w)' + r'\s+'.join(map(re.escape,word.split()))+r'(?!\w)', self.paper_text,re.I):
+                paper=self.paper_name
+        return learning.record(word,field,paper)
+
 
     def open_ask(self):
         self.expand()
@@ -394,15 +451,15 @@ class Companion:
             self.ask_entry.focus_set()
 
     def minimize_reading(self):
-        if not self.latest and not self.last_answer:
+        if not self.latest and not self.term_answer:
             self.status.set('查词后可切换到小卡片。')
             return
-        if self.last_answer:
-            self.card_text(self.word.get() or 'Sentence','DeepSeek',self.last_answer,'AI 生成')
+        if self.term_answer and not (self.latest and self.latest.get('entries')):
+            self.card_text(self.word.get() or 'Sentence','DeepSeek',self.term_answer,'AI 生成')
         else:
             src, detail, gloss = reading.brief(self.latest)
             self.card_text(self.word.get(),detail,gloss,src)
-        self.show((self.root.winfo_rootx(),self.root.winfo_rooty()),compact=True)
+        self.show(self.anchor(),compact=True)
 
     def preferred_source(self):
         return 'Offline' if self.route=='offline' or server.settings()['dictionary']=='offline' else 'Merriam-Webster'
@@ -501,6 +558,7 @@ class Companion:
 
     def word_changed(self, *args):
         self.last_result=False
+        self.memory_row=None
         if hasattr(self,'chat'):
             self.latest = None
             self.pending = False
@@ -659,6 +717,7 @@ class Companion:
             saved=server.favorite(self.word.get(),self.context.get('1.0','end-1c'))
         except (ValueError,OSError,sqlite3.Error):
             saved=None
+        self.detail.star.configure(text='★ 已收藏' if saved else '☆ 收藏', fg=appearance.color(self, WINE if saved else OLIVE))
         self.card_star.configure(text='★ 已收藏' if saved else '☆ 收藏', fg=appearance.color(self, WINE if saved else OLIVE))
         self.star.configure(text='★ 已收藏' if saved else '☆ 收藏',
                             fg=appearance.color(self, WINE if saved else OLIVE))
@@ -791,21 +850,26 @@ class Companion:
             self.jobs.put((done, result))
         threading.Thread(target=run, daemon=True).start()
 
-    def show(self, near=None, compact=False):
-        if compact != self.compact:
-            if compact:
+    def show(self, near=None, compact=False, details=False):
+        if details:
+            compact=True
+        if compact!=self.compact or details!=self.details:
+            if not self.compact:
                 self.base_geometry = self.root.geometry()
-                self.shell.pack_forget()
-                self.root.minsize(354, 242)
-                self.root.title('PaperWords · 快速释义')
-                self.card.pack(fill='both',expand=True)
+            for panel in (self.shell,self.card,self.detail.frame):
+                panel.pack_forget()
+            self.compact,self.details=compact,details
+            if compact:
+                self.root.minsize(378 if details else 354,320 if details else 242)
+                self.root.title('PaperWords · 语境' if details else 'PaperWords · 快速释义')
+                (self.detail.frame if details else self.card).pack(fill='both',expand=True)
+                if details:
+                    self.detail.load()
             else:
-                self.card.pack_forget()
                 self.root.title(TITLE)
-                self.root.minsize(470, 640)
-                self.shell.pack(fill='both', expand=True, padx=(26, 32), pady=(19, 33))
+                self.root.minsize(510,640)
+                self.shell.pack(fill='both', expand=True, padx=(26,32), pady=(19,33))
                 self.root.geometry(self.base_geometry)
-            self.compact = compact
         if near:
             point = wintypes.POINT(*near)
             class MonitorInfo(ctypes.Structure):
@@ -816,7 +880,7 @@ class Companion:
             monitor = self.win.MonitorFromPoint(point, 2)
             self.win.GetMonitorInfoW(monitor, ctypes.byref(info))
             r = info.rcWork
-            w,h = (404, 287) if compact else (550, 740)
+            w,h = (454,466) if details else (404,287) if compact else (550,740)
             width, height = min(w, r.right-r.left-24), min(h, r.bottom-r.top-58)
             x = max(r.left, min(near[0]+18, r.right-width))
             y = near[1]+46
@@ -830,7 +894,7 @@ class Companion:
         self.root.lift()
         self.root.focus_force()
         if compact:
-            self.short.focus_set()
+            (self.detail.text if details else self.short).focus_set()
 
     def hide(self):
         self.generation += 1
@@ -902,7 +966,7 @@ class Companion:
             return
         if near:
             self.show(near, compact=prefs.get('card', True))
-        self.lookup()
+        self.lookup(auto=not saved)
 
     def revert_term(self):
         if not self.original_word:
@@ -936,6 +1000,7 @@ class Companion:
             self.bound_context = self.context.get('1.0','end-1c').strip()
             self.pending = True
             self.latest = None
+            self.lookup_error = ''
             self.card_text(word, '', '正在查词…')
         self.write([(word+'\n', 'head')])
         def done(result):
@@ -944,7 +1009,10 @@ class Companion:
             self.pending = False
             if isinstance(result, Exception):
                 self.status.set(str(result))
+                self.lookup_error = str(result)
                 self.card_text(word,'',str(result))
+                if self.details:
+                    self.detail.render()
                 return
             self.latest = result
             self.last_result=True
@@ -1010,8 +1078,21 @@ class Companion:
             ranked=result.get('ranked')
             caption=('优先显示 · '+ranked) if ranked and ranked!='学术优先' else ('学术释义优先' if ranked else '')
             source, detail, gloss = reading.brief(result)
+            try:
+                if auto and (result.get('entries') or not result.get('suggestions') or
+                             reading.terms.needs_help(word,context,result)):
+                    self.memory_row=self.remember(word,ranked or self.mode)
+                else:
+                    self.memory_row=learning.summary(word) if self.memory_enabled else None
+            except sqlite3.Error:
+                self.memory_row=None
             self.card_text(word,detail,gloss,source)
+            if self.details:
+                self.detail.render()
             self.status.set(result.get('notice') or caption or ('已识别完整术语，可切回原词。' if self.original_word else ''))
+            if self.memory_row and self.memory_row['count']>1 and not result.get('notice'):
+                self.status.set('   ·   '.join(filter(None,[caption, f"已查 {self.memory_row['count']} 次",
+                                f"来自 {len(self.memory_row['papers'])} 篇论文" if self.memory_row['papers'] else ''])))
             if self.review:
                 self.status.set('请核对 OCR 行文片段，确认后再点 AI 语境解释。' if self.ocr else '已保留原句。请核对后再使用 AI 语境解释。')
             if auto and reading.automatic(self.route,word,self.bound_context,result,review=self.review):
@@ -1035,7 +1116,7 @@ class Companion:
             menu.grab_release()
 
     def reading_menu(self):
-        items = [('compare','术语对比'), ('sentence','长难句分析'), ('paper','论文检索'),
+        items = [('compare','术语对比'), ('sentence','长难句分析'), ('paper','全文导读与问答'),
                  ('library','生词与笔记检索'), ('note','撰写阅读笔记')]
         self.menu(self.reader_btn, [(title, lambda key=key:reading_panel.open_tool(self, key))
                                    for key, title in items])
@@ -1114,7 +1195,8 @@ class Companion:
     def clear_chat(self):
         self.stop_answer()
         self.chat.reset()
-        self.last_answer = ''
+        self.last_answer = self.term_answer = ''
+        self.source_links.clear()
         self.clear_btn.pack_forget()
         self.question.set('')
         if 'conversation' in self.output.mark_names():
@@ -1178,6 +1260,8 @@ class Companion:
         self.ai_button.configure(text='  停止生成')
         self.send_btn.configure(state='disabled')
         self.status.set('DeepSeek 正在分析…')
+        if self.details:
+            self.detail.render(preserve=True)
         if self.compact:
             self.card_source.configure(text='DeepSeek · 分析中')
         heading = request['title'] if independent else question or ('In context' if context else 'Meaning')
@@ -1194,8 +1278,12 @@ class Companion:
                 self.output.mark_gravity('draft', 'left')
                 self.write([('\n\n'+heading+'\n','ai'),('DeepSeek · 正在生成\n','meta')], append=True)
                 self.status.set('正在生成，可随时停止。')
-                self.card_text(word, 'In context' if context else 'Meaning', '', 'DeepSeek · 正在生成')
-            for widget, tag in ((self.output,'answer'),(self.short,())):
+                if not self.compact or not (self.latest and self.latest['entries']):
+                    self.card_text(word, 'In context' if context else 'Meaning', '', 'DeepSeek · 正在生成')
+            widgets=[(self.output,'answer')]
+            if not self.compact or not (self.latest and self.latest['entries']):
+                widgets.append((self.short,()))
+            for widget, tag in widgets:
                 follow = widget.yview()[1]>.985
                 widget.configure(state='normal')
                 widget.insert('end',chunk,tag)
@@ -1215,6 +1303,7 @@ class Companion:
                 return
             # An explicit toolbox request never enters the follow-up history.
             if not independent:
+                self.term_answer=result['text']
                 self.chat.finish(revision, question, result)
             if typed and self.question.get().strip()==question:
                 self.question.set('')
@@ -1227,18 +1316,35 @@ class Companion:
                      ('DeepSeek · AI 生成'+('  /  '+used if used else '')+'\n','meta'),
                      (result['text']+'\n','answer')]
             sources = result.get('sources', [])
-            if sources:
+            if independent and request.get('links'):
+                version,hits=request['links']
+                for hit in hits:
+                    self.source_links.append((version,hit))
+                    parts.extend([(hit['source']+'  ↗','citation'),('\n','meta')])
+            elif sources:
                 parts.append(('参考  ·  '+'  /  '.join(sources),'credit'))
             self.last_subject = (word, context)
             self.last_answer = result['text'] + ('\n\n参考  ·  '+'  /  '.join(sources) if sources else '')
             self.write(parts, append=True)
             self.status.set('本次工具回答不加入后续对话。可在阅读工具中保存笔记。' if independent
                             else '可继续追问。对话只保留在本次窗口内。')
-            self.card_text(word,'In context' if context else 'Meaning',result['text'],'DeepSeek · AI 生成')
+            if independent:
+                self.restore_card()
+            elif self.compact and self.latest and self.latest['entries']:
+                self.restore_card()
+                self.card_source.configure(text='词典释义   ·   AI 语境已就绪')
+            else:
+                self.card_text(word,'In context' if context else 'Meaning',result['text'],'DeepSeek · AI 生成')
+            if self.details:
+                self.detail.render(preserve=True)
             if not self.compact and not automatic:
                 self.ask_entry.focus_set()
         resources = request.get('resources',{}) if independent else {}
-        self.worker(lambda: reader_agent.answer(word,context,question,[] if independent else history,
+        prompt=question
+        if (not independent and not question and self.memory_enabled and self.memory_row
+                and server.settings().get('desktop',{}).get('adjust_level')):
+            prompt=learning.explanation_style(self.memory_row)
+        self.worker(lambda: reader_agent.answer(word,context,prompt,[] if independent else history,
                          mode=route,field=field,resources=resources,
                          on_delta=lambda chunk:self.jobs.put((stream,chunk)),
                          cancelled=lambda: self.chat.revision!=revision), done)
@@ -1249,6 +1355,8 @@ class Companion:
             self.card_text(self.word.get(),detail,gloss,source)
         else:
             self.card_text(self.word.get() or 'Sentence', '', '暂无词典释义。')
+        if self.details:
+            self.detail.render(preserve=True)
 
     def open_web(self):
         self.status.set('正在打开完整词典…')
@@ -1325,13 +1433,13 @@ class Companion:
         glass = tk.BooleanVar(value=self.glass_enabled)
         self.label(looks, 'Reading light', font=('Baskerville Old Face', -30), fg=WINE).pack(anchor='w',pady=(0,12))
         for label, variable, help_text in (
-                ('夜间阅读', dark, '墨绿纸面、象牙白正文与暖金标题。取消勾选恢复浅色书页。'),
+                ('夜间阅读', dark, '墨绿纸面、象牙白正文与暖金标题。可即时预览。'),
                 ('小卡片毛玻璃', glass, '仅在小卡片启用。效果取决于 Windows 的透明效果和系统版本。')):
             tk.Checkbutton(looks, text=label, variable=variable, fg=WINE, bg=PAPER,
                            command=(lambda:appearance.apply(self, dark.get())) if variable is dark else None,
                            activebackground=PAPER, selectcolor=SHEET).pack(anchor='w')
             self.label(looks, help_text, fg=OLIVE, wraplength=342, justify='left').pack(anchor='w',pady=(4,16))
-        self.label(looks, 'PaperWords   /   Agent 0.2', font=('Georgia',-14,'italic'),fg=MUTED).pack(anchor='w',pady=10)
+        self.label(looks, 'PaperWords   /   Agent 0.3', font=('Georgia',-14,'italic'),fg=MUTED).pack(anchor='w',pady=10)
         info = tk.Frame(tabs, bg=PAPER, padx=16, pady=12)
         tabs.add(info, text='  词库来源  ')
         credits = tk.Text(info, width=44, height=11, wrap='word', bg=PAPER, relief='flat', bd=0,

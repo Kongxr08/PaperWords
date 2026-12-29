@@ -18,6 +18,7 @@ _TOOLS = {
 }
 _TERM = re.compile(r"[\w .’'‑–‐+#-]{1,100}")
 _COMMON = frozenset('a an and are as at be by for from in is it of on or that the this to we were with'.split())
+_PAPER_REF = 'reviewed excerpts'
 
 
 def _text(value):
@@ -29,6 +30,38 @@ def _text(value):
 def _specific(query):
     return (isinstance(query, str) and _TERM.fullmatch(query) and len(query.strip()) >= 2
             and query.strip().casefold() not in _COMMON and any(c.isalpha() for c in query))
+
+
+def approved_paper(hits):
+    """Snapshot one preview. Local passages, file locations and metadata stay out."""
+    if not isinstance(hits, list) or not 1 <= len(hits) <= 3:
+        raise ValueError('请先核对 1 至 3 条论文片段。')
+    matches = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            raise ValueError('请重新核对论文片段。')
+        row = {}
+        for key, limit in (('source', 110), ('text', 320)):
+            value = hit.get(key)
+            if (not isinstance(value, str) or not value.strip() or len(value) > limit
+                    or re.search(r'[\x00\ud800-\udfff]', value)):
+                raise ValueError('论文片段或出处无效，请重新检索并核对。')
+            row[key] = value
+        matches.append(row)
+    # The tool argument selects this preview, not the user's natural-language
+    # question. Even a 400-character question needs just this fixed identifier.
+    return {'search_paper': {'query': _PAPER_REF, 'result': {'matches': matches}}}
+
+
+def checked_paper(approved):
+    """Re-check the boundary just before creating the remote tool schema."""
+    if not isinstance(approved, dict) or set(approved) != {'search_paper'}:
+        raise ValueError('请重新核对本次论文检索结果。')
+    item = approved['search_paper']
+    if (not isinstance(item, dict) or item.get('query') != _PAPER_REF
+            or not isinstance(item.get('result'), dict)):
+        raise ValueError('请重新核对本次论文检索结果。')
+    return approved_paper(item['result'].get('matches'))
 
 
 def _approved(name, data):
@@ -76,6 +109,8 @@ def schemas(resources=None):
             query, _ = _approved(name, resources)
             props[arg]['enum'] = [query]
             description = 'Read only the user-approved ' + ('paper' if name == 'search_paper' else 'notebook') + ' matches.'
+            if name == 'search_paper' and query == _PAPER_REF:
+                props[arg]['description'] = 'Use the exact preview identifier, not the question or term.'
         result.append({'type': 'function', 'function': {
             'name': name, 'description': description,
             'parameters': {'type': 'object', 'properties': props,

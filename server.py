@@ -167,6 +167,9 @@ def init_data():
             id INTEGER PRIMARY KEY AUTOINCREMENT, lookup_key TEXT NOT NULL, word TEXT NOT NULL,
             context TEXT NOT NULL, saved_at TEXT NOT NULL, UNIQUE(lookup_key,context))''')
 
+    import learning
+    learning.initialize(database=database)
+
 
 def favorites():
     with database() as db:
@@ -391,7 +394,15 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute('DELETE FROM history')
                 return self.reply(200, {'ok': True})
             if self.path == '/api/lookup':
-                return self.reply(200, lookup_word(data.get('word', ''), data.get('dictionary'), data.get('context','')))
+                result = lookup_word(data.get('word', ''), data.get('dictionary'), data.get('context',''))
+                prefs=settings()
+                if prefs.get('desktop',{}).get('memory',True) and result['entries']:
+                    import learning
+                    try:
+                        learning.record(result['word'], result.get('ranked') or prefs.get('academic','auto'), database=database)
+                    except sqlite3.Error:
+                        pass
+                return self.reply(200, result)
             if self.path == '/api/favorites':
                 action = data.get('action','list')
                 if action == 'add':

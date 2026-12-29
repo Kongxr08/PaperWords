@@ -217,7 +217,7 @@ def bookmark(companion):
     if previous is not None:
         c.root.after_cancel(previous[1])
         previous[0].destroy()
-    button = c.card_star if c.compact else c.star
+    button = c.detail.star if getattr(c,'details',False) else c.card_star if c.compact else c.star
     ribbon = tk.Canvas(button.master, width=8, height=17, highlightthickness=0,
                        bg=button.master.cget('background'), bd=0, takefocus=False)
     ribbon.place(in_=button, x=-4, rely=.5, anchor='e')
