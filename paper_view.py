@@ -15,6 +15,8 @@ def attach(app, text='', name='', index=None):
     # Invalidate citations from the previous document, even when names coincide.
     app.paper_version += 1
     app.paper_text, app.paper_name, app.paper_index = text, name, index
+    app.paper_turns = []
+    app.paper_prompt(False)
     app.remember_paper = False
     app.paper_button.configure(text='本篇论文' if text else '读论文')
 
@@ -115,12 +117,17 @@ class PaperView(Panel):
                  font=('Microsoft YaHei UI',-13)).pack(side='left',padx=10,fill='x',expand=True)
         row=self.row()
         self.app.action(row,'找原文',self.run,'arrow',trailing=True).pack(side='right',padx=(7,0))
-        box,self.query=self.entry(row,self.word)
+        box,self.query=self.entry(row,'' if self.app.paper_turns else self.word)
+        self.box=box
         row=self.row()
         self.app.action(row,'全文导读',self.overview,size=13).pack(side='left')
         self.app.action(row,'研究方法',lambda:self.preset('What methods did the authors use?'),color=OLIVE,size=13).pack(side='left',padx=8)
         self.app.action(row,'主要发现',lambda:self.preset('What were the main findings?'),color=OLIVE,size=13).pack(side='left')
         self.app.action(row,'局限性',lambda:self.preset('What are the limitations?'),color=OLIVE,size=13).pack(side='left',padx=8)
+        self.app.action(row,'创新点',lambda:self.preset('与前人研究相比，这项研究的创新点是什么？'),color=OLIVE,size=13).pack(side='left')
+        self.history_actions=self.row()
+        self.new_btn=self.app.action(self.history_actions,'新对话',self.fresh,size=13)
+        self.turn_btn=self.app.action(self.history_actions,'查看对话',self.show_turns,color=OLIVE,size=13)
         self.store_name=tk.BooleanVar(value=self.app.remember_paper)
         self.check=tk.Checkbutton(self.footer,text='记住本篇查词来源',variable=self.store_name,
                          command=self.record_source,bg=PAPER,fg=OLIVE,activebackground=PAPER,
@@ -132,12 +139,19 @@ class PaperView(Panel):
         self.out.tag_bind('jump','<Leave>',lambda e:self.out.configure(cursor='xterm'))
         self.out.tag_bind('jump','<Button-1>',self.follow)
         self.out.tag_configure('topic',foreground=OLIVE,font=('Georgia',-15,'italic'))
-        self.main.configure(text='用这些片段回答')
+        self.out.tag_configure('pick',foreground=OLIVE,font=('Microsoft YaHei UI',-13))
+        self.out.tag_bind('pick','<Enter>',lambda e:self.out.configure(cursor='hand2'))
+        self.out.tag_bind('pick','<Leave>',lambda e:self.out.configure(cursor='xterm'))
+        self.out.tag_bind('pick','<Button-1>',self.toggle_hit)
+        self.main.configure(text='请 AI 回答')
         self.sync()
         if self.app.paper_text:
             if self.app.paper_index is None:
                 self.app.paper_index=PaperIndex(self.app.paper_text)
-            self.run() if self.word else self.overview()
+            if self.app.paper_turns:
+                self.show_turns()
+            else:
+                self.run() if self.word else self.overview()
         else:
             self.empty()
         box.focus_set()
@@ -145,15 +159,36 @@ class PaperView(Panel):
     def record_source(self):
         self.app.remember_paper=bool(self.store_name.get() and self.app.paper_text and self.app.memory_enabled)
         text = '后续查词在本机记下论文名。' if self.app.remember_paper else '已停止记录论文名。'
-        if self.submission and self.app.route!='offline':
-            text += '点击回答会向 DeepSeek 发送问题及以上原文片段和来源。'
-        self.info.set(text)
+        self.info.set(text+' '+self.disclosure() if self.submission else text)
 
     def sync(self):
         self.version=self.app.paper_version
         self.document.set(self.app.paper_name or '尚未选择论文')
         self.store_name.set(self.app.remember_paper)
         self.check.configure(state='normal' if self.app.paper_text and self.app.memory_enabled else 'disabled')
+        if self.app.paper_turns:
+            self.turn_btn.configure(text=f'本篇对话  ·  最近 {len(self.app.paper_turns)} 轮')
+            self.turn_btn.pack(side='left')
+            self.new_btn.pack(side='right')
+        else:
+            self.new_btn.pack_forget()
+            self.turn_btn.pack_forget()
+
+    def fresh(self):
+        self.app.paper_turns.clear()
+        self.app.paper_prompt(False)
+        self.sync()
+        self.overview()
+        self.box.focus_set()
+
+    def show_turns(self):
+        self.invalidate()
+        blocks=[]
+        for q,a in reversed(self.app.paper_turns):
+            blocks.extend([(q,'head'),(a+'\n','')])
+        self.show(blocks)
+        self.info.set('输入追问后按 Enter，先在本机查找新证据。点「新对话」可清除本篇追问上下文。')
+        self.box.focus_set()
 
     def preset(self,text):
         self.query.set(text)
@@ -186,6 +221,7 @@ class PaperView(Panel):
             if isinstance(value,Exception):
                 self.info.set(str(value) if isinstance(value,ValueError) else '无法建立索引，请尝试文字版 PDF。')
                 return
+            self.query.set('')
             attach(self.app,value[0],Path(path).name,value[1])
             self.sync()
             self.run() if self.query.get().strip() else self.overview()
@@ -195,12 +231,14 @@ class PaperView(Panel):
         if self.loading:
             return
         attach(self.app)
+        self.query.set('')
         self.sync()
         self.empty()
 
     def invalidate(self):
         self.ticket+=1
         self.hits=[]
+        self.excluded=set()
         super().invalidate()
         if not self.loading and self.app.paper_text:
             self.info.set('输入术语或问题，按 Enter 查找相关原文。')
@@ -227,40 +265,70 @@ class PaperView(Panel):
             task='question' if (len(query)>100 or len(query.split())>5 or
                 re.search(r'[?？\u4e00-\u9fff]|\b(what|why|how|where|which|does|can|describe|explain|summarize)\b',query,re.I)) else 'term'
         ticket=self.ticket
+        self.task=task
+        self.question=query
+        self.history=tuple(self.app.paper_turns) if task!='overview' else ()
+        previous=' '.join(q for q,_ in self.history)
         context=self.context if query.casefold()==self.word.casefold() else ''
         self.info.set('正在查找相关段落…')
         def find():
             if task=='overview':
-                return index.overview(limit=3),[]
-            return index.search(query,context=context,limit=3),index.related(query,limit=4)
+                return index.deep_overview(limit=8)
+            return index.deep_search(query,context=context,previous=previous,limit=8)
         def done(value):
             if not self.win.winfo_exists() or ticket!=self.ticket or self.version!=self.app.paper_version:
                 return
             if isinstance(value,Exception):
                 self.info.set('检索失败，请换一个术语或问题。')
                 return
-            self.hits,topics=value
+            self.hits=value
             if not self.hits:
                 self.info.set('没有找到可靠匹配。可改用论文中的英文术语，或选择全文导读。')
                 return
-            blocks=[]
-            for i,h in enumerate(self.hits):
-                blocks.extend([(f"{i+1:02}    {h['source']}   ↗",'jump'),(h['text']+'\n','')])
-            if topics:
-                blocks.append(('Related    '+'   ·   '.join(topics),'topic'))
-            self.show(blocks)
-            try:
-                self.submission=reader_agent.paper_request(query,self.hits,task=task,term=query if task=='term' else '')
-            except ValueError as exc:
-                self.info.set(str(exc))
-                return
-            if self.app.route=='offline':
-                self.info.set('点击页码回看原文。开启智能或 Agent 模式后可用这些片段回答。')
-            else:
-                self.info.set('点击页码回看原文。生成时向 DeepSeek 提供问题、页段标签和以上片段。')
-                self.main.configure(state='normal')
-            self.main.configure(text='生成导读' if task=='overview' else '用这些片段回答')
+            self.preview()
         self.app.worker(find,done)
+
+    def disclosure(self):
+        if self.app.route=='offline':
+            return '仅在本机检索。点击页码可回看原文。开启智能或 Agent 模式可使用 AI。'
+        history=f'和本篇最近 {len(self.history)} 轮问答' if self.history else ''
+        return f'点击生成时，向 DeepSeek 发送问题、已选的 {len(self.selected)} 条原文与页段{history}。'
+
+    def toggle_hit(self,event):
+        where=self.out.index(f'@{event.x},{event.y}')
+        ranges=self.out.tag_ranges('pick')
+        for i,(start,end) in enumerate(zip(ranges[::2],ranges[1::2])):
+            if i<len(self.hits) and self.out.compare(start,'<=',where) and self.out.compare(where,'<',end):
+                self.excluded.symmetric_difference_update({i})
+                self.preview(self.out.yview()[0])
+                return 'break'
+
+    def preview(self,offset=0):
+        self.submission=None
+        self.main.configure(state='disabled',text='生成导读' if self.task=='overview' else '生成回答')
+        self.selected=[hit for i,hit in enumerate(self.hits) if i not in self.excluded]
+        sections=self.app.paper_index.sections()
+        blocks=[]
+        if self.task=='overview' and sections:
+            blocks.append(('  /  '.join(sections[:8])+('  …' if len(sections)>8 else ''),'origin'))
+        for i,h in enumerate(self.hits):
+            blocks.extend([(f"{i+1:02}    {h['source']}   ↗",'jump'),
+                           (h['text'],''),
+                           ('＋  加入回答' if i in self.excluded else '✓  已选    ·    点击排除','pick')])
+        self.show(blocks)
+        self.out.yview_moveto(offset)
+        if not self.selected:
+            self.info.set('请至少选择一条原文。')
+            return
+        try:
+            self.submission=reader_agent.paper_request(self.question,self.selected,task=self.task,
+                term=self.question if self.task=='term' else '',deep=True,history=self.history)
+        except ValueError as exc:
+            self.info.set(str(exc))
+            return
+        self.info.set(self.disclosure())
+        if self.app.route!='offline':
+            self.main.configure(state='normal')
 
     def follow(self,event):
         where=self.out.index(f'@{event.x},{event.y}')
@@ -277,5 +345,6 @@ class PaperView(Panel):
         if self.submission:
             # Keep page numbers and excerpts for local navigation outside the network request.
             self.submission['links']=(self.version,[
-                {k:h[k] for k in ('text','source','page')} for h in self.hits])
+                {k:h[k] for k in ('text','source','page')} for h in self.selected])
+            self.submission['paper_turn']=(self.history,self.question or '全文导读')
         super().send()

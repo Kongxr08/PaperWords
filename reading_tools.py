@@ -32,10 +32,11 @@ def _specific(query):
             and query.strip().casefold() not in _COMMON and any(c.isalpha() for c in query))
 
 
-def approved_paper(hits):
+def approved_paper(hits, *, deep=False):
     """Snapshot one preview. Local passages, file locations and metadata stay out."""
-    if not isinstance(hits, list) or not 1 <= len(hits) <= 3:
-        raise ValueError('请先核对 1 至 3 条论文片段。')
+    maximum = 8 if deep is True else 3
+    if not isinstance(hits, list) or not 1 <= len(hits) <= maximum:
+        raise ValueError(f'请先核对 1 至 {maximum} 条论文片段。')
     matches = []
     for hit in hits:
         if not isinstance(hit, dict):
@@ -53,7 +54,7 @@ def approved_paper(hits):
     return {'search_paper': {'query': _PAPER_REF, 'result': {'matches': matches}}}
 
 
-def checked_paper(approved):
+def checked_paper(approved, *, deep=False):
     """Re-check the boundary just before creating the remote tool schema."""
     if not isinstance(approved, dict) or set(approved) != {'search_paper'}:
         raise ValueError('请重新核对本次论文检索结果。')
@@ -61,7 +62,7 @@ def checked_paper(approved):
     if (not isinstance(item, dict) or item.get('query') != _PAPER_REF
             or not isinstance(item.get('result'), dict)):
         raise ValueError('请重新核对本次论文检索结果。')
-    return approved_paper(item['result'].get('matches'))
+    return approved_paper(item['result'].get('matches'), deep=deep)
 
 
 def _approved(name, data):
@@ -70,6 +71,15 @@ def _approved(name, data):
     item = approved.get(name) if isinstance(approved, dict) else None
     if not isinstance(item, dict) or not _specific(item.get('query')):
         return None
+    if (name == 'search_paper' and data.get('paper_deep') is True
+            and data.get('paper_task') in ('question', 'term', 'overview')):
+        # The expanded allowance applies only to the detached paper preview.
+        # Preserve exactly what the reader could see, including line breaks.
+        try:
+            preview = checked_paper(approved, deep=True)[name]
+        except ValueError:
+            return None
+        return preview['query'], preview['result']['matches']
     result = item.get('result')
     hits = result.get('matches') if isinstance(result, dict) else None
     if not isinstance(hits, list) or not 1 <= len(hits) <= 3:
