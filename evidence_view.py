@@ -2,6 +2,7 @@
 import tkinter as tk
 
 import appearance
+import answer_style
 import evidence
 import paper_view
 import reader_agent
@@ -54,36 +55,37 @@ def blocks(app,result,version,hits):
     """Labels come from local checks, never directly from a generated prefix."""
     text=result['text']
     output=app.output
-    scale=app.reader_scale
     if not hasattr(app,'claim_tags'):
         reset(app)
     parts=[]
-    for row in evidence.analyze(text,hits):
+    rows=list(evidence.analyze(text,hits))
+    focus=next((r for r in rows if r['kind']=='inference' and r['indices']),None)
+    if focus is None:
+        focus=next((r for r in rows if r['kind']=='quote'),None)
+    for row in rows:
         kind=row['kind']
         label,colour=KINDS[kind]
         label_tag='proof_'+kind
-        output.tag_configure(label_tag,foreground=appearance.color(app,colour),
-            font=('Microsoft YaHei UI',-13,'bold'),spacing1=8,spacing3=4)
+        output.tag_configure(label_tag,foreground=appearance.color(app,colour))
         refs=[hits[n] for n in row['indices'] if 0<=n<len(hits)]
         parts.append((label+'\n',label_tag))
-        tag='answer'
+        style=answer_style.paper_tag(row['text'],row is focus)
+        tags=(style,)
         if refs:
             tag='claim_'+str(len(app.claim_tags))
             app.claim_tags.append(tag)
-            output.tag_configure(tag,font=('Georgia',-round(18*scale)),
-                                 spacing2=3+app.line_gap,spacing3=4)
-        parts.append((row['text']+'\n',tag))
+            tags=(style,tag)
+        parts.append((row['text']+'\n',tags))
         if refs:
             label_id=tag+'_source'
             app.claim_tags.append(label_id)
-            output.tag_configure(label_id,font=('Microsoft YaHei UI',-13),
-                                 foreground=appearance.color(app,OLIVE),underline=True,spacing3=6)
+            output.tag_configure(label_id,foreground=appearance.color(app,OLIVE),underline=True)
             for name in (tag,label_id):
                 app.claim_callbacks.extend((
                     output.tag_bind(name,'<Enter>',enter),
                     output.tag_bind(name,'<Leave>',leave),
                     output.tag_bind(name,'<Button-1>',lambda e,links=refs:follow(app,version,links,e))))
-            parts.append(('   /   '.join(dict.fromkeys(r['source'] for r in refs))+'  ↗\n',label_id))
+            parts.append(('   /   '.join(dict.fromkeys(r['source'] for r in refs))+'  ↗\n',('proof_source',label_id)))
         if row['warning']:
             parts.append((row['warning']+'\n','meta'))
     if not parts:
@@ -92,4 +94,5 @@ def blocks(app,result,version,hits):
     if warning:
         parts.append((warning+'\n','sense'))
     parts.append(('页段与数字仅作本地比对，请点击带出处的句子核对原意。\n','meta'))
+    output.tag_raise('sel')
     return parts

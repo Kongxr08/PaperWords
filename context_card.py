@@ -3,6 +3,7 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
+import answer_style
 import paper_view
 from quick_card import bind_actions, pin_state, reading_actions, type_size
 import reading
@@ -103,6 +104,7 @@ class ContextCard:
         t.tag_configure('hit',font=('Georgia',type_size(a,17),'bold'))
         t.tag_configure('near',font=('Georgia',type_size(a,16),'italic'))
         t.tag_configure('label',font=('Microsoft YaHei UI',type_size(a,12),'bold'))
+        answer_style.configure(a,t,compact=True)
         for tag in ('ref','fold'):
             t.tag_configure(tag,font=('Microsoft YaHei UI',type_size(a,13)))
         pin_state(a,self.pin)
@@ -235,7 +237,8 @@ class ContextCard:
             line('DeepSeek 正在分析…','label')
         elif a.term_answer and _key(a.term_answer) not in seen and _key(a.term_answer)!=_key(meaning):
             line('语境释义  ·  DeepSeek 生成' if sentence else '释义  ·  DeepSeek 生成','label')
-            line(a.term_answer)
+            t.insert('end','\n')
+            answer_style.insert(t,a.term_answer,word)
             seen.add(_key(a.term_answer))
         if a.pending:
             line('正在查词…','label')

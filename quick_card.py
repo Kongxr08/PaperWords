@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import appearance
+import answer_style
 from reading_panel import PAPER, INK, OLIVE, WINE, RULE
 
 
@@ -65,6 +66,7 @@ def refresh(app):
         card.tag_configure(tag,font=('Baskerville Old Face',type_size(app,size)))
     card.tag_configure('pron',font=('Georgia',type_size(app,16)))
     card.tag_configure('detail',font=('Georgia',type_size(app,15),'italic'))
+    answer_style.configure(app,card,compact=True)
     pin_state(app,app.card_pin)
     _extra_action(app)
     if hasattr(app,'detail'):
@@ -130,7 +132,10 @@ def card_text(app,word,detail,gloss,source='PaperWords'):
         t.insert('end',pronunciation+('    ' if usage else '\n'),'pron')
     if usage:
         t.insert('end',usage+'\n','detail')
-    t.insert('end',gloss)
+    if 'AI 生成' in source:
+        answer_style.insert(t,gloss,word)
+    else:
+        t.insert('end',gloss)
     t.configure(state='disabled')
     t.yview_moveto(0)
     note='核对 OCR' if app.ocr else '核对原句' if app.review else ''

@@ -20,6 +20,7 @@ import webbrowser
 import server
 import reader_agent
 import appearance
+import answer_style
 import reader_ui
 import reader_style
 import quick_card
@@ -33,7 +34,7 @@ import learning
 import reading
 from reading import selected_sentence
 
-TITLE = 'PaperWords · Agent 0.5'
+TITLE = 'PaperWords · Agent 0.5.1'
 
 PAPER, INK, WINE, OLIVE, RULE = '#f6f4ef', '#282823', '#693c46', '#626b57', '#dedbd2'
 SHEET, MUTED = '#fffefa', '#817c70'
@@ -352,6 +353,7 @@ class Companion:
         self.mark_pending = False
         self.output.configure(yscrollcommand=self.scroll_output)
         self.output.bind('<Configure>', self.schedule_examples)
+        self.output.bind('<Map>',self.align_answer)
         for name, options in {
             'head': {'font': ('Baskerville Old Face', -54), 'foreground': WINE, 'spacing3': 3},
             'longhead': {'font': ('Baskerville Old Face', -37), 'foreground': WINE, 'spacing3': 4},
@@ -363,8 +365,6 @@ class Companion:
             'body': {'font': ('Georgia', -20), 'spacing2': 5, 'spacing3': 18},
             'sense': {'font': ('Segoe UI', -14, 'bold'), 'foreground': WINE, 'spacing1': 4, 'spacing3': 5},
             'credit': {'font': ('Georgia', -14, 'italic'), 'foreground': OLIVE, 'spacing1': 4, 'spacing3': 5},
-            'answer': {'font': ('Georgia', -18), 'spacing2': 4, 'spacing3': 6},
-            'ai': {'font': ('Georgia', -22, 'italic'), 'foreground': WINE, 'spacing1': 8, 'spacing3': 10},
         }.items():
             self.output.tag_configure(name, **options)
         self.output.tag_configure('citation',foreground=WINE,font=('Microsoft YaHei UI',-13),underline=True,spacing3=6)
@@ -617,6 +617,12 @@ class Companion:
         self.sync_star()
         self.generation += 1
 
+    def align_answer(self,event=None):
+        if getattr(self,'align_revision',None)==self.chat.revision and self.output.winfo_ismapped():
+            self.align_revision=None
+            if 'new_explanation' in self.output.mark_names():
+                answer_style.align(self.output)
+
     def write(self, blocks, append=False):
         self.first_source = None
         self.output.configure(state='normal')
@@ -628,6 +634,8 @@ class Companion:
         else:
             provider = self.source.cget('text').split('  /  ')[0]
             self.source.configure(text=('Merriam-Webster' if provider == 'Merriam-Webster' else 'Offline')+'  /  DeepSeek')
+            self.output.tag_remove('answer_end','1.0','end')
+            self.output.insert('end','\n',())
             self.output.mark_set('new_explanation', 'end-1c')
             self.output.mark_gravity('new_explanation', 'left')
         for i, (text, tag) in enumerate(blocks):
@@ -635,10 +643,15 @@ class Companion:
                 text = text.rstrip('\n')
             if tag == 'head' and len(text.strip()) > 12:
                 tag = 'longhead'
+            if append and i==2 and len(blocks[0][0])>48:
+                self.output.mark_set('new_explanation','end-1c')
             self.output.insert('end', text, tag)
         self.output.configure(state='disabled')
         if append:
             self.output.yview('new_explanation')
+            # Reflow once after the vertical scrollbar changes the available width.
+            self.align_revision=self.chat.revision
+            self.output.after_idle(self.align_answer)
         else:
             self.output.yview_moveto(0)
         self.schedule_examples()
@@ -1401,13 +1414,13 @@ class Companion:
                 self.begin_answer()
                 self.output.mark_set('draft', 'end-1c')
                 self.output.mark_gravity('draft', 'left')
-                self.write([('\n\n'+heading+'\n','ai'),('DeepSeek · 正在生成\n','meta')], append=True)
+                self.write([(heading+'    ',answer_style.heading(heading)),('DeepSeek · 正在生成\n','ai_source')], append=True)
                 self.status.set('正在生成，可随时停止。')
                 if not independent and not (self.latest and self.latest['entries']):
                     self.card_text(word, 'In context' if context else 'Meaning', '', 'DeepSeek · 正在生成')
             widgets=[(self.output,'answer')]
             if not independent and not (self.latest and self.latest['entries']):
-                widgets.append((self.short,()))
+                widgets.append((self.short,'answer'))
             for widget, tag in widgets:
                 follow = widget.yview()[1]>.985
                 widget.configure(state='normal')
@@ -1440,9 +1453,10 @@ class Companion:
                      'compare_terms':'术语对比','analyze_sentence':'长难句分析',
                      'search_paper':'论文检索','search_notes':'生词与笔记检索'}
             used = '、'.join(dict.fromkeys(names[t] for t in result['tools'] if t in names))
-            parts = [('\n\n'+heading+'\n','ai'),
-                     ('DeepSeek · AI 生成'+('  /  '+used if used else '')+'\n','meta'),
-                     (result['text']+'\n','answer')]
+            parts = [(heading+'    ',answer_style.heading(heading)),
+                     ('AI 生成'+('  ·  '+used if used else '')+'\n','ai_source')]
+            if not paper:
+                parts.extend(answer_style.blocks(result['text'],'' if independent else word))
             sources = result.get('sources', [])
             if independent and request.get('links'):
                 version,hits=request['links']
@@ -1451,14 +1465,13 @@ class Companion:
                     self.paper_turns=[*earlier,(asked,result['text'][:1200])][-2:]
                     self.paper_prompt(True)
                     self.wps.remember(question=asked)
-                    parts.pop()
                     parts.extend(evidence_view.blocks(self,result,version,hits))
                     parts.append(('本次提供的原文  ·  点击页段核对\n','meta'))
                 for hit in hits:
                     self.source_links.append((version,hit))
                     parts.extend([(hit['source']+'  ↗','citation'),('\n','meta')])
             elif sources:
-                parts.append(('参考  ·  '+'  /  '.join(sources),'credit'))
+                parts.append(('\n参考  ·  '+'  /  '.join(sources),'credit'))
             self.last_subject = (word, context)
             self.last_answer = result['text'] + ('\n\n参考  ·  '+'  /  '.join(sources) if sources else '')
             self.write(parts, append=True)

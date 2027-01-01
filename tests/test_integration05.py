@@ -214,12 +214,51 @@ class CompanionTests(unittest.TestCase):
         for label in ('原文依据','AI 解读','证据不足'):
             self.assertIn(label,body)
         self.assertTrue(c.output.tag_ranges('claim_0'))
+        self.assertIn('answer_lead',c.output.tag_names(c.output.search('Accuracy may vary','1.0')))
+        self.assertNotIn('answer_lead',c.output.tag_names(c.output.search('93%','1.0')))
+        self.assertEqual(c.output.tag_cget('claim_0','font'),'')
         with patch.object(paper_view,'source_page') as show:
             evidence_view.follow(c,c.paper_version,[panel.hits[0]])
             show.assert_called_once()
         c.clear_conversation()
         self.assertFalse(c.claim_tags or c.claim_callbacks)
         self.assertNotIn('claim_0',c.output.tag_names())
+
+    def test_ai_scale_palette_and_history(self):
+        c=self.c
+        c.word.set('attenuate')
+        original='To **attenuate** is to weaken. This use is technical.'
+        self.send.return_value={'text':original,'tools':[]}
+        c.ask('')
+        c.details=True
+        c.detail.load()
+        for t in (c.output,c.short,c.detail.text):
+            self.assertTrue(t.tag_ranges('answer_key'))
+            self.assertTrue(t.tag_ranges('answer_lead'))
+            self.assertNotIn('**',t.get('1.0','end'))
+        self.assertEqual(c.chat.turns[0][1],original)
+        self.assertEqual(c.last_answer,original)
+        before=c.output.tag_cget('answer_lead','font')
+        reader_style.style(c,{'text_size':120})
+        self.assertNotEqual(before,c.output.tag_cget('answer_lead','font'))
+        appearance.apply(c,True)
+        self.assertEqual(c.output.tag_cget('answer_lead','foreground'),'#eac487')
+        self.assertEqual(c.short.tag_cget('answer_key','foreground'),'#a7cfa9')
+        appearance.apply(c,False)
+        self.assertEqual(c.detail.text.tag_cget('answer_lead','foreground'),'#693c46')
+        c.clear_chat()
+        self.assertFalse(c.output.tag_ranges('answer_lead'))
+
+    def test_followup_targets_latest_answer(self):
+        c=self.c
+        c.word.set('signal')
+        self.send.return_value={'text':'First reply. More.','tools':[]}
+        c.ask('')
+        self.send.return_value={'text':'Next reply. Details.','tools':[]}
+        c.ask('A very long follow-up question about signal strength and acquisition.')
+        start=c.output.index('new_explanation')
+        self.assertEqual(c.output.get(start,start+' lineend'),'Next reply.')
+        self.assertTrue(c.output.compare(start,'>','answer_lead.first'))
 
     def test_pinning_and_opacity(self):
         c=self.c

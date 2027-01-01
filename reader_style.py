@@ -6,6 +6,7 @@ import subprocess
 import tkinter as tk
 from tkinter import ttk
 
+import answer_style
 from reading_panel import PAPER, OLIVE
 
 CHOICES = (
@@ -62,9 +63,11 @@ def style(app,prefs):
     if not hasattr(app,'output'):
         return
     scale=app.reader_scale
-    for tag,size,weight in [('body',20,''),('answer',18,''),('example',17,'italic'),('pron',16,'')]:
+    for tag,size,weight in [('body',20,''),('example',17,'italic'),('pron',16,'')]:
         app.output.tag_configure(tag,font=('Georgia',-round(size*scale),weight),
                                   spacing2=3+app.line_gap,spacing3=6+app.line_gap*2)
+    answer_style.configure(app,app.output)
+    answer_style.caption(app)
     app.context.configure(font=('Georgia',-round(17*scale)),spacing2=3+app.line_gap)
     app.context.tag_configure('match',font=('Georgia',-round(17*scale),'bold'))
     app.schedule_examples()
