@@ -9,6 +9,9 @@ import zlib
 
 # Keep the light palette as the source of truth for existing B-layout widgets.
 _NIGHT = {
+    '#356147': '#a7cfa9',
+    '#8b611f': '#edc67f',
+    '#983d44': '#ffa9a0',
     '#f6f4ef': '#152721',  # paper
     '#fffefa': '#1f362e',  # inset sheets
     '#282823': '#f4eddb',  # ink
@@ -153,8 +156,13 @@ def _frame(win):
         def set_int(attribute, value):
             data = ctypes.c_int(value)
             return set_attr(handle, attribute, ctypes.byref(data), ctypes.sizeof(data))
-        if set_int(20, win._pw_dark):  # DWMWA_USE_IMMERSIVE_DARK_MODE
-            set_int(19, win._pw_dark)
+        if set_int(20, getattr(win,'_pw_dark',False)):  # DWMWA_USE_IMMERSIVE_DARK_MODE
+            set_int(19, getattr(win,'_pw_dark',False))
+        # Let DWM own the window edge, corner radius and shadow. Unsupported
+        # attributes are ignored by older Windows versions.
+        set_int(2, 2)  # DWMWA_NCRENDERING_POLICY, DWMNCRP_ENABLED
+        set_int(33, 2) # DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND
+        set_int(34, 0x535f45 if getattr(win,'_pw_dark',False) else 0xcbd2d9)
         # DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW on Windows 11.
         set_int(38, 3 if getattr(win, '_pw_glass', False) else 0)
     except (OSError, AttributeError):
@@ -198,13 +206,14 @@ def glass(companion, enabled):
     companion.glass_enabled = bool(enabled)
     root = companion.root
     active = companion.glass_enabled and companion.compact
-    if getattr(root, '_pw_glass', False) == active:
-        return
+    alpha=getattr(companion,'opacity',1.0) if companion.compact else 1.0
+    if active:
+        alpha=min(alpha,.955)
     root._pw_glass = active
     root._pw_dark = getattr(companion, 'dark', False)
     try:
         # Tk draws opaque content. A slight uniform tint also works without DWM.
-        root.attributes('-alpha', .955 if active else 1.0)
+        root.attributes('-alpha', alpha)
     except tk.TclError:
         pass
     _frame(root)

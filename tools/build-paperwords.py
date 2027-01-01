@@ -14,7 +14,7 @@ APP = WORK.parent
 if not (APP/'lexicon.pwd').is_file():
     raise SystemExit('Run tools/extract_lexicon.py first. See README.md.')
 BUILD = WORK / 'pw-build'
-ASSETS = ['SmartSelect.exe', 'lexicon.pwd', 'Sources.txt', 'index.html', 'style.css', 'PaperWords.ico', 'PaperWords-48.png', 'selection.ps1']
+ASSETS = ['SmartSelect.exe', 'Speak.exe', 'lexicon.pwd', 'Sources.txt', 'index.html', 'style.css', 'PaperWords.ico', 'PaperWords-48.png', 'selection.ps1']
 net = Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319'
 metadata = Path(os.environ['SystemRoot']) / 'System32/WinMetadata'
 refs = [metadata / ('Windows.' + name + '.winmd')
@@ -22,6 +22,11 @@ refs = [metadata / ('Windows.' + name + '.winmd')
 ocr = ['/define:PW_OCR', '/reference:System.Runtime.dll', '/reference:System.Runtime.WindowsRuntime.dll',
        *['/reference:'+str(path) for path in refs]] if all(p.is_file() for p in refs) else []
 print('Building selection helper with local OCR:', bool(ocr), flush=True)
+speech=[metadata/(name+'.winmd') for name in ('Windows.Media','Windows.Storage','Windows.Foundation','Windows.Globalization')]
+tts=['/define:PW_TTS','/reference:System.Runtime.dll','/reference:System.Runtime.WindowsRuntime.dll',
+     *['/reference:'+str(path) for path in speech]] if all(path.is_file() for path in speech) else []
+subprocess.run([str(net/'csc.exe'), '/nologo','/target:winexe','/codepage:65001','/out:'+str(APP/'Speak.exe'),
+                *tts,'/reference:Microsoft.CSharp.dll',str(APP/'Speak.cs')],check=True)
 subprocess.run([str(net/'csc.exe'), '/nologo','/target:winexe','/codepage:65001','/out:'+str(APP/'SmartSelect.exe'),
                 *ocr,
                 *['/reference:'+str(net/'WPF'/name) for name in ('WindowsBase.dll','UIAutomationClient.dll','UIAutomationTypes.dll')],
@@ -42,7 +47,7 @@ for doc in docs:
     destination.parent.mkdir(exist_ok=True,parents=True)
     shutil.copyfile(doc.locate(), destination)
 cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--windowed', '--onefile',
-       '--noupx', '--name', 'PaperWords-Agent-0.4', '--icon', str(APP / 'PaperWords.ico'),
+       '--noupx', '--name', 'PaperWords-Agent-0.5', '--icon', str(APP / 'PaperWords.ico'),
        '--distpath', str(BUILD / 'dist'), '--workpath', str(BUILD / 'obj'),
        '--specpath', str(BUILD), '--add-data', f'{licenses}:licenses']
 for asset in ASSETS:
@@ -50,11 +55,12 @@ for asset in ASSETS:
 for name in ART:
     cmd.extend(['--add-data', f'{APP / "art" / (name + ".png")}:art'])
 subprocess.run([*cmd, str(APP / 'desktop.py')], cwd=WORK, check=True)
-exe = BUILD / 'dist/PaperWords-Agent-0.4.exe'
+exe = BUILD / 'dist/PaperWords-Agent-0.5.exe'
 from PyInstaller.archive.readers import CArchiveReader
 archive = CArchiveReader(str(exe))
 assert {'server','offline','academic','terms','reader_agent','reading','library','reading_panel',
         'context_card','reader_ui','memory_panel','learning','paper_index','paper_view',
+        'quick_card','reader_style','wps_link','wps_reader','evidence','evidence_view',
         'reading_tools','appearance','pypdfium2','pypdfium2_raw','pypdfium2_cfg'}.issubset(
             archive.open_embedded_archive('PYZ.pyz').toc)
 names = {name.replace('\\', '/') for name in archive.toc}
@@ -70,7 +76,7 @@ assert not any(name.lower().startswith('data/') or name.lower().endswith(
 assert archive.extract('lexicon.pwd') == (APP / 'lexicon.pwd').read_bytes()
 assert (APP/'lexicon.pwd').stat().st_size > 30_000_000
 print('Verified packaged assets, libraries, and data exclusions.', flush=True)
-package = OUT / 'PaperWords-Agent-0.4-Windows-x64.zip'
+package = OUT / 'PaperWords-Agent-0.5-Windows-x64.zip'
 with zipfile.ZipFile(package.with_suffix('.tmp'), 'w', zipfile.ZIP_DEFLATED) as bundle:
     bundle.write(exe, exe.name)
     bundle.write(WORK / 'PaperWords-quickstart.txt', '使用说明.txt')

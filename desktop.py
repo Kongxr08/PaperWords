@@ -21,6 +21,10 @@ import server
 import reader_agent
 import appearance
 import reader_ui
+import reader_style
+import quick_card
+import evidence_view
+import wps_reader
 import reading_panel
 import context_card
 import paper_view
@@ -29,7 +33,7 @@ import learning
 import reading
 from reading import selected_sentence
 
-TITLE = 'PaperWords · Agent 0.4'
+TITLE = 'PaperWords · Agent 0.5'
 
 PAPER, INK, WINE, OLIVE, RULE = '#f6f4ef', '#282823', '#693c46', '#626b57', '#dedbd2'
 SHEET, MUTED = '#fffefa', '#817c70'
@@ -145,8 +149,16 @@ class Companion:
         self.root.option_add('*Foreground', INK)
         self.paper_text = self.paper_name = self.last_answer = self.term_answer = ''
         self.dark = self.glass_enabled = False
-        self.build()
         prefs = server.settings().get('desktop', {})
+        self.paper_nearby=None
+        self.pinned=self.speaking=False
+        self.wps=wps_reader.WpsReader(self,prefs.get('wps',True))
+        self.dismiss=reader_style.Dismiss(self)
+        reader_style.style(self,prefs)
+        self.build()
+        reader_style.style(self,prefs)
+        self.wps.refresh()
+        self.root.after(700,self.wps.tick)
         appearance.apply(self, bool(prefs.get('dark')))
         self.glass_enabled = bool(prefs.get('glass'))
         if self.hotkey_name not in HOTKEYS or not self.register_hotkey(self.hotkey_name):
@@ -281,6 +293,7 @@ class Companion:
         self.ai_button.pack(side='right')
         self.paper_button = self.action(third, '读论文', lambda:reading_panel.open_tool(self,'paper'), color=WINE,size=13)
         self.paper_button.place(x=125, rely=.5, anchor='w')
+        self.wps_button=self.action(third,'WPS',self.wps.open,color=OLIVE,size=13)
         self.clear_btn = self.action(third, '清空', self.clear_conversation, color=OLIVE, size=13)
         self.context = tk.Text(original, height=2, width=1, wrap='word', font=('Georgia', -17),
             bg=PAPER, fg=INK, relief='flat', bd=0, padx=0, pady=0, spacing2=5, spacing3=4,
@@ -315,6 +328,9 @@ class Companion:
         result.pack(fill='x', pady=(0, 11))
         self.star=self.action(result,'☆ 收藏',self.save_word,color=OLIVE,size=14)
         self.star.place(x=121,rely=.5,anchor='w')
+        self.speak_btn=self.action(result,'朗读',self.speak_word,color=WINE,size=13)
+        self.speak_btn.place(x=197,rely=.5,anchor='w')
+        self.entry.bind('<Alt-s>',lambda e:self.speak_word())
         self.undo_term = self.action(result, '仅查原词', self.revert_term, color=WINE, size=13)
         self.mini = self.action(result, '小卡片', self.minimize_reading, color=OLIVE, size=13)
         self.mini.pack(side='right',padx=(8,0))
@@ -364,48 +380,39 @@ class Companion:
         self.refresh_context()
 
     def build_card(self):
-        self.card = tk.Frame(self.root, bg=PAPER, padx=21, pady=12)
-        tk.Frame(self.card,height=2,bg=WINE).pack(fill='x',pady=(2,2))
-        tk.Frame(self.card,height=1,bg=WINE).pack(fill='x')
-        controls=tk.Frame(self.card,bg=PAPER)
-        controls.pack(side='bottom',fill='x',pady=(4,0))
-        self.action(controls,'看语境',self.show_context,'arrow',WINE,13,True,True).pack(side='right')
-        self.card_star=self.action(controls,'☆ 收藏',self.save_word,color=OLIVE,size=13)
-        self.card_star.pack(side='left')
-        self.card_back=self.action(controls,'仅查原词',self.revert_term,color=OLIVE,size=12)
-        self.card_note=self.label(controls,'',fg=OLIVE,font=('Microsoft YaHei UI',-12),padx=0)
-        self.card_note.pack(side='left',padx=(10,0))
-        tk.Frame(self.card,height=1,bg=RULE).pack(side='bottom',fill='x')
-        self.short=tk.Text(self.card,bg=PAPER,fg=INK,width=1,height=1,bd=0,highlightthickness=0,
-                           relief='flat',wrap='word',font=('Georgia',-17),spacing2=3,spacing3=7,
-                           selectbackground='#e5d6d7',selectforeground=INK)
-        self.short.pack(fill='both',expand=True,pady=(6,5))
-        self.short.tag_configure('lead',font=('Baskerville Old Face',-38),foreground=WINE,spacing3=3)
-        self.short.tag_configure('phrase',font=('Baskerville Old Face',-29),foreground=WINE,spacing3=3)
-        self.short.tag_configure('detail',font=('Georgia',-15,'italic'),foreground=OLIVE,spacing3=8)
-        self.short.configure(state='disabled')
-        self.short.bind('<Return>',lambda e:self.show_context())
-        self.short.bind('<Double-Button-1>', lambda e:self.show_context())
+        quick_card.build_card(self)
 
-    def card_text(self, word, detail, gloss, source='PaperWords'):
-        self.short.configure(state='normal')
-        self.short.delete('1.0','end')
-        self.short.insert('end',word+'\n','lead' if len(word)<18 else 'phrase')
-        if detail:
-            self.short.insert('end',detail+'\n','detail')
-        self.short.insert('end',gloss)
-        self.short.configure(state='disabled')
-        self.short.yview_moveto(0)
-        if self.original_word:
-            self.card_back.configure(text='仅查 '+self.original_word[:10]+('…' if len(self.original_word)>10 else ''))
-            self.card_back.pack(side='left',padx=4)
-        else:
-            self.card_back.pack_forget()
-        note='核对 OCR' if self.ocr else '核对原句' if self.review else ''
-        if not note and 'DeepSeek' in source:
-            note='AI 生成'
-        self.card_note.configure(text='' if self.original_word else note)
-        self.fit_card()
+    def card_text(self,word,detail,gloss,source='PaperWords'):
+        quick_card.card_text(self,word,detail,gloss,source)
+
+    def toggle_pin(self):
+        self.pinned=not self.pinned
+        self.dismiss.cancel()
+        quick_card.refresh(self)
+        if self.compact:
+            title='语境' if self.details else '快速释义'
+            self.root.title('PaperWords · '+title+('  /  已固定' if self.pinned else ''))
+
+    def speak_word(self):
+        word=self.word.get().strip()
+        if self.speaking:
+            return
+        if not word:
+            self.status.set('请先输入英文单词或短语。')
+            return
+        self.speaking=True
+        buttons=(self.speak_btn,self.card_speak,self.detail.speak)
+        for b in buttons:
+            b.configure(text='朗读中',state='disabled')
+        def done(result):
+            self.speaking=False
+            for b in buttons:
+                b.configure(text='朗读',state='normal')
+            if result and self.word.get().strip()==word:
+                self.status.set(result if isinstance(result,str) else '英语朗读暂不可用。')
+                if self.compact:
+                    self.root.title('PaperWords · 英语朗读不可用，请检查语音包')
+        self.worker(lambda:reader_style.pronounce(word),done)
 
     def fit_card(self):
         if not self.compact or not self._card_anchor:
@@ -422,7 +429,7 @@ class Companion:
             pixels=int(text.tk.call(text._w,'count','-update','-ypixels','1.0','end'))
             if not pixels:
                 return
-            w,h=reader_ui.card_size(self.details,pixels)
+            w,h=reader_style.sizes(self,self.details,pixels)
             # Only resize a freshly opened card. Respect an explicit manual resize.
             if abs(self.root.winfo_width()-self._card_width)>4:
                 return
@@ -516,6 +523,8 @@ class Companion:
                 self.generation += 1
                 self.pending = False
                 self.clear_chat()
+                self.paper_nearby=None
+                self.wps.selection=None
                 self.status.set('原句已修改。重新查词可更新义项排序。')
             self.sync_star()
             self.refresh_context()
@@ -587,6 +596,9 @@ class Companion:
 
 
     def word_changed(self, *args):
+        self.paper_nearby=None
+        if hasattr(self,"wps"):
+            self.wps.selection=None
         self.last_result=False
         self.memory_row=None
         if hasattr(self,'chat'):
@@ -609,6 +621,8 @@ class Companion:
         self.first_source = None
         self.output.configure(state='normal')
         if not append:
+            evidence_view.reset(self)
+            self.source_links.clear()
             self.source.configure(text=self.preferred_source())
             self.output.delete('1.0', 'end')
         else:
@@ -694,7 +708,7 @@ class Companion:
         if child is not self.badge or self.root.grab_current():
             return
         if term and re.search('[a-zA-Z]',term):
-            self.use_selection(term,context,near=point)
+            self.use_selection(term,context,near=point,wps=self.wps.selection_owner())
         else:
             self.show(point)
             self.word.set('')
@@ -918,6 +932,9 @@ class Companion:
             draw(end)
 
     def show(self, near=None, compact=False, details=False):
+        self.dismiss.reset()
+        if self.pinned and self.compact and compact and self.root.winfo_ismapped():
+            near=self.anchor()
         self.drawer.close()
         self.stop_resize()
         transition=self.compact and (not compact or self.details!=details)
@@ -932,7 +949,8 @@ class Companion:
             self.compact,self.details=compact,details
             if compact:
                 self.root.minsize(378 if details else 340,280 if details else 182)
-                self.root.title('PaperWords · 语境' if details else 'PaperWords · 快速释义')
+                self.root.title(('PaperWords · 语境' if details else 'PaperWords · 快速释义')+
+                                ('  /  已固定' if self.pinned else ''))
                 (self.detail.frame if details else self.card).pack(fill='both',expand=True)
                 if details:
                     self.detail.load()
@@ -945,7 +963,7 @@ class Companion:
         self._card_anchor=near if compact else None
         if near:
             if compact:
-                w,h=reader_ui.card_size(details,246 if details else 158)
+                w,h=reader_style.sizes(self,details,246 if details else 158)
             else:
                 dims=re.match(r'(\d+)x(\d+)', self.base_geometry)
                 w,h=map(int,dims.groups()) if dims else (550,740)
@@ -960,6 +978,7 @@ class Companion:
             (self.detail.text if details else self.short).focus_set()
 
     def hide(self):
+        self.dismiss.reset()
         self.drawer.close()
         self.stop_resize()
         self.generation += 1
@@ -999,10 +1018,12 @@ class Companion:
                 self.status.set('未查询，也未读取剪贴板。')
                 return
             self.use_selection(result['text'], result.get('context', ''), near=near,
-                               review=result.get('review', False))
+                               review=result.get('review', False),wps=self.wps.selection_owner(hwnd))
         self.worker(lambda: capture_selection(hwnd), done)
 
-    def use_selection(self, text, context='', *, near=None, saved=False, review=False):
+    def use_selection(self, text, context='', *, near=None, saved=False, review=False, wps=False):
+        if wps and (self.wps.record or self.wps.busy):
+            review=True
         prefs = server.settings().get('desktop', {})
         sel = reading.prepare(text, context, expand=not saved and prefs.get('phrases', True))
         if saved:
@@ -1018,7 +1039,7 @@ class Companion:
         finally:
             self.presenting = False
         if sel.original:
-            self.undo_term.place(x=200,rely=.5,anchor='w')
+            self.undo_term.place(x=242,rely=.5,anchor='w')
         else:
             self.undo_term.place_forget()
         self.refresh_route()
@@ -1032,6 +1053,8 @@ class Companion:
         if near:
             self.show(near, compact=prefs.get('card', True))
         self.lookup(auto=not saved)
+        if wps:
+            self.wps.recover(sel.word,sel.sentence)
 
     def revert_term(self):
         if not self.original_word:
@@ -1290,6 +1313,7 @@ class Companion:
             self.paper_prompt(False)
         self.last_answer = self.term_answer = ''
         self.source_links.clear()
+        evidence_view.reset(self)
         self.clear_btn.pack_forget()
         self.question.set('')
         if 'conversation' in self.output.mark_names():
@@ -1426,9 +1450,9 @@ class Companion:
                     earlier,asked=request['paper_turn']
                     self.paper_turns=[*earlier,(asked,result['text'][:1200])][-2:]
                     self.paper_prompt(True)
-                    warning=result.get('citation_warning') or reader_agent.citation_warning(result['text'],hits)
-                    if warning:
-                        parts.append((warning+'\n','sense'))
+                    self.wps.remember(question=asked)
+                    parts.pop()
+                    parts.extend(evidence_view.blocks(self,result,version,hits))
                     parts.append(('本次提供的原文  ·  点击页段核对\n','meta'))
                 for hit in hits:
                     self.source_links.append((version,hit))
@@ -1530,6 +1554,9 @@ class Companion:
         for title,var in (('划词后先显示快速释义卡片',card), ('识别专业短语并优先查询完整术语',phrases)):
             tk.Checkbutton(reading_tab,text=title,variable=var,fg=WINE,bg=PAPER,
                            activebackground=PAPER,selectcolor=SHEET).pack(anchor='w')
+        wps_on=tk.BooleanVar(value=self.wps.enabled)
+        tk.Checkbutton(reading_tab,text='识别 WPS 的 PDF，仅载入已确认的本地文件',variable=wps_on,
+                       fg=WINE,bg=PAPER,activebackground=PAPER,selectcolor=SHEET).pack(anchor='w')
         self.label(reading_tab,'学术模式',fg=WINE).pack(anchor='w')
         discipline=ttk.Combobox(reading_tab,values=list(academic.MODES.values()),state='readonly')
         discipline.set(academic.MODES[current.get('academic','auto')])
@@ -1548,8 +1575,24 @@ class Companion:
             tk.Checkbutton(looks, text=label, variable=variable, fg=WINE, bg=PAPER,
                            command=(lambda:appearance.apply(self, dark.get())) if variable is dark else None,
                            activebackground=PAPER, selectcolor=SHEET).pack(anchor='w')
-            self.label(looks, help_text, fg=OLIVE, wraplength=342, justify='left').pack(anchor='w',pady=(4,16))
-        self.label(looks, 'PaperWords   /   Agent 0.3', font=('Georgia',-14,'italic'),fg=MUTED).pack(anchor='w',pady=10)
+            self.label(looks, help_text, fg=OLIVE, wraplength=342, justify='left',
+                       font=('Microsoft YaHei UI',-12)).pack(anchor='w',pady=(1,5))
+        read_options=reader_style.options(self,looks,current.get('desktop',{}))
+        voice_row=tk.Frame(looks,bg=PAPER)
+        voice_row.pack(fill='x',pady=(4,0))
+        voice_note=self.label(voice_row,'优先使用已安装的英式英语语音。',fg=OLIVE,font=('Microsoft YaHei UI',-12),anchor='w',justify='left',wraplength=265)
+        def check_voice():
+            voice_btn.configure(state='disabled')
+            voice_note.configure(text='正在本机合成一条静音样本…')
+            def complete(result):
+                if win.winfo_exists():
+                    voice_btn.configure(state='normal')
+                    voice_note.configure(text=result if isinstance(result,str) and result else (
+                        '语音检测失败。' if isinstance(result,Exception) else '本机已成功合成英语语音。'))
+            self.worker(lambda:reader_style.pronounce('empirical',check=True),complete)
+        voice_btn=self.action(voice_row,'检测朗读',check_voice,size=13)
+        voice_btn.pack(side='left')
+        voice_note.pack(side='left',padx=10)
         info = tk.Frame(tabs, bg=PAPER, padx=16, pady=12)
         tabs.add(info, text='  词库来源  ')
         credits = tk.Text(info, width=44, height=11, wrap='word', bg=PAPER, relief='flat', bd=0,
@@ -1672,7 +1715,8 @@ class Companion:
             value = server.settings()
             value['dictionary'] = selected_dict
             value.setdefault('desktop',{})['smart']=smart.get()
-            value['desktop'].update(card=card.get(), phrases=phrases.get(), dark=dark.get(), glass=glass.get())
+            value['desktop'].update(card=card.get(),phrases=phrases.get(),dark=dark.get(),glass=glass.get(),
+                                    wps=wps_on.get(),**read_options())
             value['reading']=route
             value['academic']=list(academic.MODES)[discipline.current()]
             if entered_key:
@@ -1703,6 +1747,9 @@ class Companion:
             mw_key.delete(0, 'end')
             key.delete(0, 'end')
             win.destroy()
+            self.wps.enable(wps_on.get())
+            reader_style.style(self,value['desktop'])
+            quick_card.refresh(self)
             appearance.apply(self, dark.get())
             appearance.glass(self, glass.get())
             if smart.get():

@@ -11,14 +11,22 @@ from paper_index import PaperIndex
 from reading_panel import Panel, PAPER, WINE, OLIVE, INK, SHEET, RULE
 
 
-def attach(app, text='', name='', index=None):
+def attach(app, text='', name='', index=None, *, linked=False):
     # Invalidate citations from the previous document, even when names coincide.
+    if not linked and hasattr(app,'wps'):
+        app.wps.forget_active()
+    if app.paper_text and (app.ai_busy or app.paper_turns or app.paper_followup):
+        # Invalidate queued stream callbacks as well as the completed answer.
+        app.clear_chat()
+    app.paper_nearby=None
     app.paper_version += 1
     app.paper_text, app.paper_name, app.paper_index = text, name, index
     app.paper_turns = []
     app.paper_prompt(False)
     app.remember_paper = False
     app.paper_button.configure(text='本篇论文' if text else '读论文')
+    if getattr(app,'details',False):
+        app.detail.render()
 
 
 def source_page(app, hit, version, parent=None):
@@ -64,6 +72,8 @@ def source_page(app, hit, version, parent=None):
     def jump(i):
         nonlocal pos
         pos=max(0,min(i,len(pages)-1))
+        if app.paper_version==version and getattr(app,'wps',None) and app.wps.record:
+            app.wps.remember(page=pos+1)
         back.configure(state='normal' if pos else 'disabled')
         forward.configure(state='normal' if pos+1<len(pages) else 'disabled')
         number.configure(text=f'{pos+1}  /  {len(pages)}')
@@ -128,6 +138,8 @@ class PaperView(Panel):
         self.history_actions=self.row()
         self.new_btn=self.app.action(self.history_actions,'新对话',self.fresh,size=13)
         self.turn_btn=self.app.action(self.history_actions,'查看对话',self.show_turns,color=OLIVE,size=13)
+        self.resume_btn=self.app.action(self.history_actions,'继续阅读',self.resume_page,size=13)
+        self.recall_btn=self.app.action(self.history_actions,'上次问题',self.recall_question,color=OLIVE,size=13)
         self.store_name=tk.BooleanVar(value=self.app.remember_paper)
         self.check=tk.Checkbutton(self.footer,text='记住本篇查词来源',variable=self.store_name,
                          command=self.record_source,bg=PAPER,fg=OLIVE,activebackground=PAPER,
@@ -150,6 +162,8 @@ class PaperView(Panel):
                 self.app.paper_index=PaperIndex(self.app.paper_text)
             if self.app.paper_turns:
                 self.show_turns()
+            elif self.app.wps.record:
+                self.overview()
             else:
                 self.run() if self.word else self.overview()
         else:
@@ -166,6 +180,14 @@ class PaperView(Panel):
         self.document.set(self.app.paper_name or '尚未选择论文')
         self.store_name.set(self.app.remember_paper)
         self.check.configure(state='normal' if self.app.paper_text and self.app.memory_enabled else 'disabled')
+        record=self.app.wps.record or {}
+        self.resume_btn.pack_forget()
+        self.recall_btn.pack_forget()
+        if record.get('page'):
+            self.resume_btn.configure(text=f"回到第 {record['page']} 页")
+            self.resume_btn.pack(side='left',padx=(0,11))
+        if record.get('question') and not self.app.paper_turns:
+            self.recall_btn.pack(side='left')
         if self.app.paper_turns:
             self.turn_btn.configure(text=f'本篇对话  ·  最近 {len(self.app.paper_turns)} 轮')
             self.turn_btn.pack(side='left')
@@ -174,8 +196,20 @@ class PaperView(Panel):
             self.new_btn.pack_forget()
             self.turn_btn.pack_forget()
 
+    def resume_page(self):
+        record=self.app.wps.record
+        if record and record.get('page'):
+            source_page(self.app,dict(page=record['page'],text=record.get('word','')),
+                        self.version,self.win)
+
+    def recall_question(self):
+        question=(self.app.wps.record or {}).get('question','')
+        if question:
+            self.overview() if question=='全文导读' else self.preset(question)
+
     def fresh(self):
         self.app.paper_turns.clear()
+        self.app.wps.remember(question='')
         self.app.paper_prompt(False)
         self.sync()
         self.overview()

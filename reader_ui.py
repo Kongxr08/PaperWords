@@ -87,7 +87,8 @@ class Drawer:
                 b=app.action(content,label,lambda fn=action:self.go(fn),color=INK,size=15)
                 b.configure(anchor='w',pady=6,padx=3)
                 b.pack(fill='x')
-        group('我的阅读',[('查询历史',self.history),('个人记忆',app.memory),('生词本',app.notebook)])
+        group('我的阅读',[('查询历史',self.history),('个人记忆',app.memory),('生词本',app.notebook),
+                        ('WPS 论文关联',app.wps.open)])
         tk.Frame(content,bg=RULE,height=1).pack(fill='x',pady=(9,0))
         group('阅读工具',[(label,lambda k=kind:open_tool(app,k)) for kind,label in
             [('paper','论文导读与问答'),('sentence','长难句分析'),('compare','术语对比'),

@@ -7,6 +7,7 @@ import urllib.request
 from http.client import HTTPException
 
 import academic
+from evidence import PAGE_REF as _PAGE_REF, location as _location
 import offline
 import server
 
@@ -86,16 +87,6 @@ def paper_request(query, hits, *, task='question', term='', deep=False, history=
     }
 
 
-_PAGE_REF = re.compile(
-    r'(?:第\s*(?P<page>\d+)\s*页(?:\s*[·•,，:：、/-]?\s*第?\s*(?P<para>\d+)\s*段)?'
-    r'|\b(?:page\s+|p\.\s*)(?P<en_page>\d+)(?:\s*[·•,:/-]?\s*'
-    r'(?:para(?:graph)?\.?|¶)\s*(?P<en_para>\d+))?)', re.I)
-
-
-def _location(match):
-    return (match['page'] or match['en_page'], match['para'] or match['en_para'])
-
-
 def citation_warning(answer, hits):
     """Compare page/paragraph references to this preview, without claiming factual verification."""
     approved = set()
@@ -139,6 +130,14 @@ Synthesize across relevant sections. Connect the authors' aims to the design, re
 When comparing against earlier work, distinguish what these authors report from direct evidence.
 Address conflicting evidence. Do not infer causality from association or fill in missing details.
 Use each cited source label verbatim in its own square brackets, including both page and paragraph.
+Write one sentence per line, no tables, bullets or standalone headings. Prefix every line
+with one of the three labels below, using Chinese labels for Chinese replies:
+[Original Text] / [原文依据] A short contiguous verbatim quotation in the original language,
+enclosed in double quotes, preserving all qualifiers. No translation or claims outside the quote.
+[Interpretation] / [AI 解读] A paraphrase, translation or inference with its supporting references.
+[Insufficient Evidence] / [证据不足] What the selected passages cannot establish. Do not invent a reference.
+Place the corresponding bracketed source label(s) at the end of each quote and interpretation line.
+Preserve numerals, signs, units, group labels and percentages exactly. Do not compute new results.
 Give a focused answer under 350 words. Do not add a generic summary to a narrow follow-up.
 """
     else:

@@ -54,6 +54,42 @@ static class WpsPdf {
             return name;
         }catch{return "";}
     }
+    // One-shot identity query, without opening menus or moving focus.
+    // Only a selected PDF tab's explicit, local path can be returned.
+    internal static string TabPath(IntPtr h){
+        try{
+            if(h==IntPtr.Zero || h!=GetForegroundWindow() || !IsWps(h))return "";
+            uint pid;
+            if(GetWindowThreadProcessId(h,out pid)==0)return "";
+            var title=new StringBuilder(2048);
+            if(GetWindowText(h,title,title.Capacity)==0)return "";
+            var caption=Regex.Match(title.ToString(),@"^\s*\*?\s*([^\\/:*?""<>|]+\.pdf)\s*\*?\s*(?:[-–—|]\s*WPS.*)?$",RegexOptions.IgnoreCase);
+            if(!caption.Success)return "";
+            var window=AutomationElement.FromHandle(h);
+            var selected=new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.TabItem),
+                new PropertyCondition(SelectionItemPattern.IsSelectedProperty,true),
+                new PropertyCondition(AutomationElement.IsOffscreenProperty,false));
+            string result="";
+            foreach(AutomationElement tab in window.FindAll(TreeScope.Descendants,selected)){
+                if(h!=GetForegroundWindow() || tab.Current.ProcessId!=pid)return "";
+                foreach(string value in new[]{tab.Current.Name,tab.Current.HelpText}){
+                    if(String.IsNullOrEmpty(value) || value.Length>2048)continue;
+                    foreach(string line in value.Split('\n')){
+                        string path=line.Trim().Trim('"');
+                        if(!Regex.IsMatch(path,@"^[a-zA-Z]:[\\/][^:*?""<>|\r\n]+\.pdf$",RegexOptions.IgnoreCase))continue;
+                        if(!String.Equals(Path.GetFileName(path),caption.Groups[1].Value,StringComparison.OrdinalIgnoreCase))continue;
+                        if(result.Length>0 && !String.Equals(result,path,StringComparison.OrdinalIgnoreCase))return "";
+                        result=path;
+                    }
+                }
+            }
+            if(h!=GetForegroundWindow())return "";
+            var current=new StringBuilder(2048);
+            if(GetWindowText(h,current,current.Capacity)==0 || current.ToString()!=title.ToString())return "";
+            return result;
+        }catch{return "";}
+    }
     // WPS uses separate transient windows for its selection bar and shadow.
     // Measure their bounds without activating them or inspecting their text.
     internal static Rectangle Toolbar(IntPtr reader,Point p,int gap){
@@ -556,6 +592,14 @@ sealed class SelectionBadge : Form {
         });
     }
     [STAThread] static void Main(string[] args){
+        if(args.Length==2 && args[0]=="--wps-path"){
+            long window;
+            if(Int64.TryParse(args[1],out window)){
+                string path=WpsPdf.TabPath(new IntPtr(window));
+                if(path.Length>0)Console.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(path)));
+            }
+            return;
+        }
         if(args.Length!=1)return;
         SetProcessDPIAware();
         using(var badge=new SelectionBadge(uint.Parse(args[0]))) Application.Run();
